@@ -121,9 +121,37 @@ def get_best_ui_font():
     return "Tahoma"
 
 
+def get_best_ui_font_bold():
+    """ค้นหาและเลือกฟอนต์ตัวหนา (True Vector Bold) เพื่อป้องกัน GDI Synthetic Bolding ทับซ้อนตัวอักษรไทย: DB Airy Std Rounded Bd > DB Airy Std Bd > Prompt > SF Pro Display > IBM Plex Sans Thai > Leelawadee UI > Segoe UI > Tahoma"""
+    try:
+        import tkinter as tk
+        r = tk.Tk()
+        r.withdraw()
+        fams = set(r.tk.call("font", "families"))
+        r.destroy()
+    except Exception:
+        fams = set()
+
+    for c in [
+        "DB Airy Std Rounded Bd",
+        "DB Airy Std Bd",
+        "DB Airy Caps Rounded Bd",
+        "Prompt",
+        "SF Pro Display",
+        "IBM Plex Sans Thai",
+        "Leelawadee UI",
+        "Segoe UI",
+        "Tahoma"
+    ]:
+        if c in fams:
+            return c
+    return get_best_ui_font()
+
+
 # โหลดฟอนต์พรีเมียมเข้าระบบและเลือกลำดับฟอนต์ที่ดีที่สุด
 load_embedded_fonts()
 DEFAULT_UI_FONT = get_best_ui_font()
+DEFAULT_UI_FONT_BOLD = get_best_ui_font_bold()
 
 # -------------------------------------------------------------
 # Microsoft Fluent 2 Design Tokens (Adaptive Dual-Mode)
@@ -4765,10 +4793,11 @@ class ModernCustomTkinterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("CNT STAFF TIME AUTOMATION - บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) [BY WERAWAT THAMRONGDULLAPARK]")
-        self.root.geometry("1260x840")
-        self.root.minsize(1050, 680)
+        self.root.geometry("1280x880")
+        self.root.minsize(1080, 720)
         
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
         self.font_scale_var = ctk.StringVar(value="100%")
         self.font_scale = 1.0
 
@@ -4779,17 +4808,18 @@ class ModernCustomTkinterApp:
         self.current_log_filter = "all"
 
         # ตัวแปรฟอนต์มาตรฐานสำหรับระบบ Senior-Friendly Dynamic Font Scaler (UI/UX Pro Max)
-        self.font_title = ctk.CTkFont(family=self.font_family, size=28, weight="bold")
-        self.font_h2 = ctk.CTkFont(family=self.font_family, size=18, weight="bold")
-        self.font_body = ctk.CTkFont(family=self.font_family, size=16)
-        self.font_btn = ctk.CTkFont(family=self.font_family, size=16, weight="bold")
-        self.font_sm = ctk.CTkFont(family=self.font_family, size=14, weight="bold")
-        self.font_cta = ctk.CTkFont(family=self.font_family, size=20, weight="bold")
-        self.font_util = ctk.CTkFont(family=self.font_family, size=13)
-        self.font_step_title = ctk.CTkFont(family=self.font_family, size=13, weight="bold")
-        self.font_step_sub = ctk.CTkFont(family=self.font_family, size=12)
-        self.font_log_normal = ctk.CTkFont(family=self.font_family, size=15)
-        self.font_log_bold = ctk.CTkFont(family=self.font_family, size=15, weight="bold")
+        # ใช้ Native True Vector Bold ป้องกัน GDI Synthetic Bolding ทับซ้อนหรือทำลายสระภาษาไทย
+        self.font_title = ctk.CTkFont(family=self.font_family_bold, size=35)
+        self.font_h2 = ctk.CTkFont(family=self.font_family_bold, size=22)
+        self.font_body = ctk.CTkFont(family=self.font_family, size=20)
+        self.font_btn = ctk.CTkFont(family=self.font_family_bold, size=20)
+        self.font_sm = ctk.CTkFont(family=self.font_family_bold, size=17)
+        self.font_cta = ctk.CTkFont(family=self.font_family_bold, size=24)
+        self.font_util = ctk.CTkFont(family=self.font_family_bold, size=15)
+        self.font_step_title = ctk.CTkFont(family=self.font_family_bold, size=16)
+        self.font_step_sub = ctk.CTkFont(family=self.font_family, size=14)
+        self.font_log_normal = ctk.CTkFont(family=self.font_family, size=18)
+        self.font_log_bold = ctk.CTkFont(family=self.font_family_bold, size=18)
 
         self.current_toast = None
         self.output_file = None
@@ -4868,22 +4898,22 @@ class ModernCustomTkinterApp:
     def _apply_font_scale(self, scale):
         """คำนวณและอัปเดตขนาดตัวอักษรทุกตัวแปรฟอนต์แบบเรียลไทม์ (Senior-Friendly) พร้อมปรับความยาวข้อความไม่ให้ล้นกรอบ"""
         self.font_scale = scale
-        self.font_title.configure(size=int(28 * scale))
-        self.font_h2.configure(size=int(18 * scale))
-        self.font_body.configure(size=int(16 * scale))
-        self.font_btn.configure(size=int(16 * scale))
-        self.font_sm.configure(size=int(14 * scale))
-        self.font_cta.configure(size=int(20 * scale))
+        self.font_title.configure(size=int(35 * scale))
+        self.font_h2.configure(size=int(22 * scale))
+        self.font_body.configure(size=int(20 * scale))
+        self.font_btn.configure(size=int(20 * scale))
+        self.font_sm.configure(size=int(17 * scale))
+        self.font_cta.configure(size=int(24 * scale))
         if hasattr(self, 'font_util'):
-            self.font_util.configure(size=int(13 * scale))
+            self.font_util.configure(size=int(15 * scale))
         if hasattr(self, 'font_step_title'):
-            self.font_step_title.configure(size=int(13 * scale))
+            self.font_step_title.configure(size=int(16 * scale))
         if hasattr(self, 'font_step_sub'):
-            self.font_step_sub.configure(size=int(12 * scale))
+            self.font_step_sub.configure(size=int(14 * scale))
         if hasattr(self, 'font_log_normal'):
-            self.font_log_normal.configure(size=int(15 * scale))
+            self.font_log_normal.configure(size=int(18 * scale))
         if hasattr(self, 'font_log_bold'):
-            self.font_log_bold.configure(size=int(15 * scale))
+            self.font_log_bold.configure(size=int(18 * scale))
         try:
             self._refresh_file_ui()
         except Exception:
@@ -4925,7 +4955,7 @@ class ModernCustomTkinterApp:
         lbl_txt = ctk.CTkLabel(
             content_box,
             text=message,
-            font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=14),
             text_color=fg_col
         )
         lbl_txt.pack(side="left")
@@ -5001,7 +5031,7 @@ class ModernCustomTkinterApp:
             fg_color=self.color_glass_header,
             border_width=1,
             border_color=self.color_border_subtle,
-            height=60
+            height=68
         )
         header_frame.grid(row=0, column=0, sticky="ew")
         header_frame.grid_columnconfigure(0, weight=0) # Left Brand
@@ -5010,7 +5040,7 @@ class ModernCustomTkinterApp:
 
         # 1.1 ฝั่งซ้าย: อัตลักษณ์แบรนด์แบบมินิมอล (โลโก้ CN ไร้กรอบการ์ด)
         brand_box = ctk.CTkFrame(header_frame, fg_color="transparent")
-        brand_box.grid(row=0, column=0, sticky="w", padx=(16, 10), pady=8)
+        brand_box.grid(row=0, column=0, sticky="w", padx=(16, 10), pady=10)
 
         if self.cnt_logo_img:
             lbl_logo = ctk.CTkLabel(brand_box, text="", image=self.cnt_logo_img, fg_color="transparent")
@@ -5028,31 +5058,31 @@ class ModernCustomTkinterApp:
             font=self.font_h2,
             text_color=self.color_text_primary
         )
-        lbl_app_title.pack(side="left", padx=(0, 6))
+        lbl_app_title.pack(side="left", padx=(0, 8))
 
         lbl_ver_badge = ctk.CTkLabel(
             brand_title_row,
             text=f"v{APP_VERSION}",
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=13),
             fg_color=("#EFF6FF", "#1E293B"),
             text_color=self.color_primary,
             corner_radius=6,
-            height=22,
-            width=54
+            height=24,
+            width=60
         )
         lbl_ver_badge.pack(side="left")
 
         lbl_company = ctk.CTkLabel(
             brand_text_box,
             text="CHRISTIANI & NIELSEN (THAI) PCL.",
-            font=ctk.CTkFont(family=self.font_family, size=12),
+            font=ctk.CTkFont(family=self.font_family, size=13),
             text_color=self.color_text_muted
         )
         lbl_company.pack(anchor="w", pady=(1, 0))
 
         # 1.2 กึ่งกลาง: Fluent 2 Segmented Navigation Pills
         nav_center_box = ctk.CTkFrame(header_frame, fg_color="transparent")
-        nav_center_box.grid(row=0, column=1, sticky="nsew", pady=8)
+        nav_center_box.grid(row=0, column=1, sticky="nsew", pady=10)
 
         nav_segmented = ctk.CTkFrame(
             nav_center_box,
@@ -5070,7 +5100,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            height=34,
+            height=38,
             corner_radius=6,
             command=self.open_manual
         )
@@ -5083,7 +5113,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            height=34,
+            height=38,
             corner_radius=6,
             command=self.open_analytics
         )
@@ -5096,7 +5126,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_warning,
-            height=34,
+            height=38,
             corner_radius=6,
             command=self.open_anomaly_dialog
         )
@@ -5109,7 +5139,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            height=34,
+            height=38,
             corner_radius=6,
             command=self.open_inspector
         )
@@ -5117,7 +5147,7 @@ class ModernCustomTkinterApp:
 
         # 1.3 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
         utility_box = ctk.CTkFrame(header_frame, fg_color="transparent")
-        utility_box.grid(row=0, column=2, sticky="e", padx=(0, 16), pady=8)
+        utility_box.grid(row=0, column=2, sticky="e", padx=(0, 16), pady=10)
 
         self.btn_update = ctk.CTkButton(
             utility_box,
@@ -5126,8 +5156,8 @@ class ModernCustomTkinterApp:
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover,
             text_color="#ffffff",
-            height=34,
-            width=115,
+            height=38,
+            width=135,
             corner_radius=8,
             command=self.open_updater
         )
@@ -5140,8 +5170,8 @@ class ModernCustomTkinterApp:
             variable=self.theme_mode_var,
             command=self.on_theme_mode_changed,
             font=self.font_util,
-            width=195,
-            height=34,
+            width=220,
+            height=38,
             corner_radius=8,
             selected_color=self.color_primary,
             selected_hover_color=self.color_primary_hover,
@@ -5158,8 +5188,8 @@ class ModernCustomTkinterApp:
             variable=self.font_scale_var,
             command=self.on_font_scale_changed,
             font=self.font_util,
-            width=185,
-            height=34,
+            width=210,
+            height=38,
             corner_radius=8,
             selected_color=self.color_primary,
             selected_hover_color=self.color_primary_hover,
@@ -5185,7 +5215,7 @@ class ModernCustomTkinterApp:
         # -------------------------------------------------------------
         split_container = ctk.CTkFrame(self.root, fg_color=self.color_canvas, corner_radius=0)
         split_container.grid(row=1, column=0, sticky="nsew")
-        split_container.grid_columnconfigure(0, weight=0, minsize=465)  # Left Source Files Hub
+        split_container.grid_columnconfigure(0, weight=0, minsize=485)  # Left Source Files Hub
         split_container.grid_columnconfigure(1, weight=1)               # Right Interactive Stage
         split_container.grid_rowconfigure(0, weight=1)
 
@@ -5194,7 +5224,7 @@ class ModernCustomTkinterApp:
         # =============================================================
         left_scroll = ctk.CTkScrollableFrame(
             split_container,
-            width=460,
+            width=480,
             corner_radius=0,
             fg_color=self.color_canvas,
             border_width=1,
@@ -5256,27 +5286,27 @@ class ModernCustomTkinterApp:
         lbl_c1_title.pack(side="left")
 
         # Chip File 1 (Soft Success Glass) - ใช้ Grid ล็อคปุ่มล้างไว้ขวาสุดเสมอ ป้องกันปุ่มหายเมื่อชื่อไฟล์ยาว
-        self.chip_main = ctk.CTkFrame(self.card_main, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=48)
+        self.chip_main = ctk.CTkFrame(self.card_main, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=54)
         self.chip_main.grid_columnconfigure(0, weight=0)
         self.chip_main.grid_columnconfigure(1, weight=1)
         self.chip_main.grid_columnconfigure(2, weight=0)
         self.chip_main.grid_rowconfigure(0, weight=1)
 
-        lbl_badge_m = ctk.CTkLabel(self.chip_main, text="✓", font=self.font_sm, fg_color=self.color_emerald, text_color="#ffffff", corner_radius=6, width=28, height=28)
+        lbl_badge_m = ctk.CTkLabel(self.chip_main, text="✓", font=self.font_sm, fg_color=self.color_emerald, text_color="#ffffff", corner_radius=6, width=32, height=32)
         lbl_badge_m.grid(row=0, column=0, padx=(10, 6), pady=8, sticky="w")
 
         chip_m_text = ctk.CTkFrame(self.chip_main, fg_color="transparent")
         chip_m_text.grid(row=0, column=1, sticky="w", pady=6)
         self.lbl_chip_main_name = ctk.CTkLabel(chip_m_text, text="STAFF TIME.xlsx", font=self.font_btn, text_color=self.color_text_primary, anchor="w")
         self.lbl_chip_main_name.pack(anchor="w")
-        self.lbl_chip_main_meta = ctk.CTkLabel(chip_m_text, text="0 KB • พร้อมประมวลผล", font=ctk.CTkFont(family=self.font_family, size=12), text_color=self.color_emerald, anchor="w")
+        self.lbl_chip_main_meta = ctk.CTkLabel(chip_m_text, text="0 KB • พร้อมประมวลผล", font=ctk.CTkFont(family=self.font_family, size=13), text_color=self.color_emerald, anchor="w")
         self.lbl_chip_main_meta.pack(anchor="w")
 
         chip_m_right = ctk.CTkFrame(self.chip_main, fg_color="transparent")
         chip_m_right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=6)
-        btn_chg_main = ctk.CTkButton(chip_m_right, text="เปลี่ยน...", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=32, width=78, corner_radius=6, command=self.browse_main)
+        btn_chg_main = ctk.CTkButton(chip_m_right, text="เปลี่ยนไฟล์", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=36, width=95, corner_radius=6, command=self.browse_main)
         btn_chg_main.pack(side="left", padx=(0, 4))
-        btn_clr_main = ctk.CTkButton(chip_m_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=32, width=48, corner_radius=6, command=lambda: [self.txt_main.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
+        btn_clr_main = ctk.CTkButton(chip_m_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=36, width=54, corner_radius=6, command=lambda: [self.txt_main.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
         btn_clr_main.pack(side="left")
 
         # Empty File 1 Row
@@ -5288,7 +5318,7 @@ class ModernCustomTkinterApp:
             self.c1_empty_row,
             placeholder_text="คลิกปุ่มเลือก หรือ ลากไฟล์ STAFF TIME มาวาง...",
             font=self.font_body,
-            height=40,
+            height=44,
             corner_radius=8,
             border_width=1,
             border_color=self.color_border,
@@ -5300,12 +5330,12 @@ class ModernCustomTkinterApp:
 
         btn_browse_main = ctk.CTkButton(
             self.c1_empty_row,
-            text="เลือกไฟล์...",
+            text="เลือกไฟล์",
             font=self.font_btn,
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover,
-            height=40,
-            width=100,
+            height=44,
+            width=110,
             corner_radius=8,
             command=self.browse_main
         )
@@ -5337,27 +5367,27 @@ class ModernCustomTkinterApp:
         lbl_c2_title.pack(side="left")
 
         # Chip Leave - ล็อคปุ่มล้างไว้ขวาสุดเสมอ
-        self.chip_appr = ctk.CTkFrame(self.box_leave, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=48)
+        self.chip_appr = ctk.CTkFrame(self.box_leave, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=54)
         self.chip_appr.grid_columnconfigure(0, weight=0)
         self.chip_appr.grid_columnconfigure(1, weight=1)
         self.chip_appr.grid_columnconfigure(2, weight=0)
         self.chip_appr.grid_rowconfigure(0, weight=1)
 
-        lbl_badge_ap = ctk.CTkLabel(self.chip_appr, text="✓", font=self.font_sm, fg_color=self.color_warning, text_color="#ffffff", corner_radius=6, width=28, height=28)
+        lbl_badge_ap = ctk.CTkLabel(self.chip_appr, text="✓", font=self.font_sm, fg_color=self.color_warning, text_color="#ffffff", corner_radius=6, width=30, height=30)
         lbl_badge_ap.grid(row=0, column=0, padx=(10, 6), pady=8, sticky="w")
 
         chip_ap_text = ctk.CTkFrame(self.chip_appr, fg_color="transparent")
         chip_ap_text.grid(row=0, column=1, sticky="w", pady=6)
         self.lbl_chip_appr_name = ctk.CTkLabel(chip_ap_text, text="อนุมัติการลา.xlsx", font=self.font_btn, text_color=self.color_text_primary, anchor="w")
         self.lbl_chip_appr_name.pack(anchor="w")
-        self.lbl_chip_appr_meta = ctk.CTkLabel(chip_ap_text, text="0 KB • พร้อมใช้งาน", font=ctk.CTkFont(family=self.font_family, size=12), text_color=self.color_emerald, anchor="w")
+        self.lbl_chip_appr_meta = ctk.CTkLabel(chip_ap_text, text="0 KB • พร้อมใช้งาน", font=ctk.CTkFont(family=self.font_family, size=13), text_color=self.color_emerald, anchor="w")
         self.lbl_chip_appr_meta.pack(anchor="w")
 
         chip_ap_right = ctk.CTkFrame(self.chip_appr, fg_color="transparent")
         chip_ap_right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=6)
-        btn_chg_appr = ctk.CTkButton(chip_ap_right, text="เปลี่ยน...", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=32, width=78, corner_radius=6, command=self.browse_appr)
+        btn_chg_appr = ctk.CTkButton(chip_ap_right, text="เปลี่ยนไฟล์", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=36, width=95, corner_radius=6, command=self.browse_appr)
         btn_chg_appr.pack(side="left", padx=(0, 4))
-        btn_clr_ap = ctk.CTkButton(chip_ap_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=32, width=48, corner_radius=6, command=lambda: [self.txt_appr.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
+        btn_clr_ap = ctk.CTkButton(chip_ap_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=36, width=54, corner_radius=6, command=lambda: [self.txt_appr.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
         btn_clr_ap.pack(side="left")
 
         # Empty Leave
@@ -5369,7 +5399,7 @@ class ModernCustomTkinterApp:
             self.r_leave_empty,
             placeholder_text="คลิกเลือก หรือลากไฟล์การลาที่อนุมัติมาวาง...",
             font=self.font_body,
-            height=40,
+            height=44,
             corner_radius=8,
             border_width=1,
             border_color=self.color_border,
@@ -5381,12 +5411,12 @@ class ModernCustomTkinterApp:
 
         btn_browse_appr = ctk.CTkButton(
             self.r_leave_empty,
-            text="เลือกไฟล์...",
+            text="เลือกไฟล์",
             font=self.font_btn,
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover,
-            height=40,
-            width=100,
+            height=44,
+            width=110,
             corner_radius=8,
             command=self.browse_appr
         )
@@ -5404,40 +5434,39 @@ class ModernCustomTkinterApp:
         lbl_c3_title.pack(side="left")
 
         # Chip Attendance - ล็อคปุ่มล้างไว้ขวาสุดเสมอ
-        self.chip_att = ctk.CTkFrame(self.box_att, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=48)
+        self.chip_att = ctk.CTkFrame(self.box_att, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=54)
         self.chip_att.grid_columnconfigure(0, weight=0)
         self.chip_att.grid_columnconfigure(1, weight=1)
         self.chip_att.grid_columnconfigure(2, weight=0)
         self.chip_att.grid_rowconfigure(0, weight=1)
 
-        lbl_badge_at = ctk.CTkLabel(self.chip_att, text="✓", font=self.font_sm, fg_color=self.color_emerald, text_color="#ffffff", corner_radius=6, width=28, height=28)
+        lbl_badge_at = ctk.CTkLabel(self.chip_att, text="✓", font=self.font_sm, fg_color=self.color_emerald, text_color="#ffffff", corner_radius=6, width=30, height=30)
         lbl_badge_at.grid(row=0, column=0, padx=(10, 6), pady=8, sticky="w")
 
         chip_at_text = ctk.CTkFrame(self.chip_att, fg_color="transparent")
         chip_at_text.grid(row=0, column=1, sticky="w", pady=6)
         self.lbl_chip_att_name = ctk.CTkLabel(chip_at_text, text="ใบแจ้งการมาทำงาน.xlsx", font=self.font_btn, text_color=self.color_text_primary, anchor="w")
         self.lbl_chip_att_name.pack(anchor="w")
-        self.lbl_chip_att_meta = ctk.CTkLabel(chip_at_text, text="0 KB • พร้อมใช้งาน", font=ctk.CTkFont(family=self.font_family, size=12), text_color=self.color_emerald, anchor="w")
+        self.lbl_chip_att_meta = ctk.CTkLabel(chip_at_text, text="0 KB • พร้อมใช้งาน", font=ctk.CTkFont(family=self.font_family, size=13), text_color=self.color_emerald, anchor="w")
         self.lbl_chip_att_meta.pack(anchor="w")
 
         chip_at_right = ctk.CTkFrame(self.chip_att, fg_color="transparent")
         chip_at_right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=6)
-        btn_chg_att = ctk.CTkButton(chip_at_right, text="เปลี่ยน...", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=32, width=78, corner_radius=6, command=self.browse_att)
+        btn_chg_att = ctk.CTkButton(chip_at_right, text="เปลี่ยนไฟล์", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=36, width=95, corner_radius=6, command=self.browse_att)
         btn_chg_att.pack(side="left", padx=(0, 4))
-        btn_clr_at = ctk.CTkButton(chip_at_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=32, width=48, corner_radius=6, command=lambda: [self.txt_att.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
+        btn_clr_at = ctk.CTkButton(chip_at_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=36, width=54, corner_radius=6, command=lambda: [self.txt_att.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
         btn_clr_at.pack(side="left")
 
         # Empty Attendance
         self.r_att_empty = ctk.CTkFrame(self.box_att, fg_color="transparent")
         self.r_att_empty.pack(fill="x", pady=(2, 4))
         self.r_att_empty.grid_columnconfigure(0, weight=1)
-        self.r_att_empty.grid_columnconfigure(0, weight=1)
 
         self.txt_att = ctk.CTkEntry(
             self.r_att_empty,
             placeholder_text="คลิกเลือก หรือลากไฟล์ใบแจ้งเวลาทำงานมาวาง...",
             font=self.font_body,
-            height=40,
+            height=44,
             corner_radius=8,
             border_width=1,
             border_color=self.color_border,
@@ -5449,12 +5478,12 @@ class ModernCustomTkinterApp:
 
         btn_browse_att = ctk.CTkButton(
             self.r_att_empty,
-            text="เลือกไฟล์...",
+            text="เลือกไฟล์",
             font=self.font_btn,
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover,
-            height=40,
-            width=100,
+            height=44,
+            width=110,
             corner_radius=8,
             command=self.browse_att
         )
@@ -5489,13 +5518,13 @@ class ModernCustomTkinterApp:
             variable=self.save_mode_var,
             value="new_file",
             font=self.font_body,
-            radiobutton_width=20,
-            radiobutton_height=20,
+            radiobutton_width=22,
+            radiobutton_height=22,
             fg_color=self.color_primary,
             text_color=self.color_text_primary,
             command=self.save_current_settings
         )
-        r1.pack(anchor="w", pady=2)
+        r1.pack(anchor="w", pady=4)
 
         r2 = ctk.CTkRadioButton(
             save_opt_box,
@@ -5503,13 +5532,13 @@ class ModernCustomTkinterApp:
             variable=self.save_mode_var,
             value="overwrite",
             font=self.font_body,
-            radiobutton_width=20,
-            radiobutton_height=20,
+            radiobutton_width=22,
+            radiobutton_height=22,
             fg_color=self.color_primary,
             text_color=self.color_text_primary,
             command=self.save_current_settings
         )
-        r2.pack(anchor="w", pady=2)
+        r2.pack(anchor="w", pady=4)
 
         # CARD 4: การกำหนดตำแหน่งคอลัมน์ (Collapsible Column Configuration)
         self.card_cols = ctk.CTkFrame(
@@ -5533,7 +5562,7 @@ class ModernCustomTkinterApp:
             border_width=1,
             border_color=self.color_border,
             anchor="w",
-            height=38,
+            height=42,
             corner_radius=8,
             command=self.toggle_column_settings
         )
@@ -5545,7 +5574,7 @@ class ModernCustomTkinterApp:
         lbl_cols_hint = ctk.CTkLabel(
             self.frame_cols_body,
             text="* ปรับตำแหน่งคอลัมน์ตามแบบฟอร์มของโครงการ (มาตรฐาน A-Q, เริ่มแถว 2)",
-            font=ctk.CTkFont(family=self.font_family, size=12),
+            font=self.font_util,
             text_color=self.color_text_muted
         )
         lbl_cols_hint.pack(anchor="w", padx=10, pady=(0, 6))
@@ -5556,52 +5585,52 @@ class ModernCustomTkinterApp:
             col_inputs_frame.grid_columnconfigure(col_i, weight=1)
 
         # แถว 1: รหัส, ชื่อ, สแกนดิบ, ประเภทลา
-        lbl_c_emp = ctk.CTkLabel(col_inputs_frame, text="รหัส", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_emp = ctk.CTkLabel(col_inputs_frame, text="รหัส", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_emp.grid(row=0, column=0, pady=(6, 1))
-        self.entry_col_emp = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_emp = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_emp.insert(0, "A")
         self.entry_col_emp.grid(row=1, column=0, pady=(0, 6))
 
-        lbl_c_name = ctk.CTkLabel(col_inputs_frame, text="ชื่อ", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_name = ctk.CTkLabel(col_inputs_frame, text="ชื่อ", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_name.grid(row=0, column=1, pady=(6, 1))
-        self.entry_col_name = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_name = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_name.insert(0, "B")
         self.entry_col_name.grid(row=1, column=1, pady=(0, 6))
 
-        lbl_c_scan = ctk.CTkLabel(col_inputs_frame, text="สแกน", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_scan = ctk.CTkLabel(col_inputs_frame, text="สแกน", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_scan.grid(row=0, column=2, pady=(6, 1))
-        self.entry_col_scan = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_scan = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_scan.insert(0, "E")
         self.entry_col_scan.grid(row=1, column=2, pady=(0, 6))
 
-        lbl_c_leave = ctk.CTkLabel(col_inputs_frame, text="วันลา", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_leave = ctk.CTkLabel(col_inputs_frame, text="วันลา", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_leave.grid(row=0, column=3, pady=(6, 1))
-        self.entry_col_leave = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_leave = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_leave.insert(0, "G")
         self.entry_col_leave.grid(row=1, column=3, pady=(0, 6))
 
         # แถว 2: เข้า, ออก, โค้ด, เริ่มแถว
-        lbl_c_in = ctk.CTkLabel(col_inputs_frame, text="เวลาเข้า", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_in = ctk.CTkLabel(col_inputs_frame, text="เวลาเข้า", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_in.grid(row=2, column=0, pady=(4, 1))
-        self.entry_col_in = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_in = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_in.insert(0, "L")
         self.entry_col_in.grid(row=3, column=0, pady=(0, 6))
 
-        lbl_c_out = ctk.CTkLabel(col_inputs_frame, text="เวลาออก", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_out = ctk.CTkLabel(col_inputs_frame, text="เวลาออก", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_out.grid(row=2, column=1, pady=(4, 1))
-        self.entry_col_out = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_out = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_out.insert(0, "M")
         self.entry_col_out.grid(row=3, column=1, pady=(0, 6))
 
-        lbl_c_code = ctk.CTkLabel(col_inputs_frame, text="รหัสย่อ", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_code = ctk.CTkLabel(col_inputs_frame, text="รหัสย่อ", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_code.grid(row=2, column=2, pady=(4, 1))
-        self.entry_col_code = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_col_code = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_code.insert(0, "Q")
         self.entry_col_code.grid(row=3, column=2, pady=(0, 6))
 
-        lbl_c_row = ctk.CTkLabel(col_inputs_frame, text="แถวเริ่ม", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_c_row = ctk.CTkLabel(col_inputs_frame, text="แถวเริ่ม", font=self.font_util, text_color=self.color_text_primary)
         lbl_c_row.grid(row=2, column=3, pady=(4, 1))
-        self.entry_start_row = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        self.entry_start_row = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_start_row.insert(0, "2")
         self.entry_start_row.grid(row=3, column=3, pady=(0, 6))
 
@@ -5615,7 +5644,7 @@ class ModernCustomTkinterApp:
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
             text_color="#FFFFFF",
-            height=34,
+            height=38,
             corner_radius=6,
             command=self.save_column_settings_explicit
         )
@@ -5630,7 +5659,7 @@ class ModernCustomTkinterApp:
             text_color=self.color_primary,
             border_width=1,
             border_color=self.color_border,
-            height=34,
+            height=38,
             corner_radius=6,
             command=self.reset_column_defaults
         )
@@ -5645,12 +5674,12 @@ class ModernCustomTkinterApp:
         # GitHub Repo Setting Box
         repo_bar = ctk.CTkFrame(self.frame_cols_body, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
         repo_bar.pack(fill="x", padx=6, pady=(4, 8))
-        lbl_repo = ctk.CTkLabel(repo_bar, text="GitHub Repo:", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.color_text_primary)
+        lbl_repo = ctk.CTkLabel(repo_bar, text="GitHub Repo:", font=self.font_util, text_color=self.color_text_primary)
         lbl_repo.pack(side="left", padx=(8, 4), pady=4)
-        self.entry_github_repo = ctk.CTkEntry(repo_bar, font=self.font_sm, height=30, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
+        self.entry_github_repo = ctk.CTkEntry(repo_bar, font=self.font_sm, height=36, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
         self.entry_github_repo.insert(0, self.github_repo)
         self.entry_github_repo.pack(side="left", fill="x", expand=True, padx=4, pady=4)
-        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=ctk.CTkFont(family=self.font_family, size=12), fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=30, width=54, corner_radius=6, command=self.save_github_repo_from_entry)
+        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=36, width=64, corner_radius=6, command=self.save_github_repo_from_entry)
         btn_save_repo.pack(side="left", padx=(0, 6), pady=4)
 
         # =============================================================
@@ -5731,7 +5760,7 @@ class ModernCustomTkinterApp:
                 corner_radius=8,
                 border_width=1,
                 border_color=("#E2E7EF", "#384252"),
-                height=48
+                height=54
             )
             card.grid(row=0, column=num - 1, padx=3, pady=2, sticky="ew")
             card.grid_columnconfigure(0, weight=1)
@@ -5901,8 +5930,8 @@ class ModernCustomTkinterApp:
             text_color=self.color_primary,
             border_width=1,
             border_color=self.color_border,
-            height=46,
-            width=210,
+            height=52,
+            width=240,
             corner_radius=10,
             command=self.open_preview
         )
@@ -5915,8 +5944,8 @@ class ModernCustomTkinterApp:
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
             text_color="#FFFFFF",
-            height=46,
-            width=230,
+            height=52,
+            width=260,
             corner_radius=12,
             command=self.start_processing_thread
         )
@@ -5928,7 +5957,7 @@ class ModernCustomTkinterApp:
         # -------------------------------------------------------------
         # 3. แถบล่างสุดแสดงเครดิตผู้พัฒนาและเบอร์ติดต่อ (Slim macOS Light Footer Bar)
         # -------------------------------------------------------------
-        footer_bar = ctk.CTkFrame(self.root, fg_color=self.color_canvas, border_width=1, border_color=self.color_border_subtle, corner_radius=0, height=32)
+        footer_bar = ctk.CTkFrame(self.root, fg_color=self.color_canvas, border_width=1, border_color=self.color_border_subtle, corner_radius=0, height=36)
         footer_bar.grid(row=2, column=0, sticky="ew")
         footer_bar.grid_columnconfigure(0, weight=1)
         footer_bar.grid_columnconfigure(1, weight=1)
@@ -5936,7 +5965,7 @@ class ModernCustomTkinterApp:
         lbl_footer_left = ctk.CTkLabel(
             footer_bar,
             text="CNT STAFF TIME AUTOMATION SUITE 2026  •  CHRISTIANI & NIELSEN (THAI) PCL.  •  BY WERAWAT THAMRONGDULLAPARK",
-            font=ctk.CTkFont(family=self.font_family, size=12),
+            font=ctk.CTkFont(family=self.font_family, size=13),
             text_color="#8E8E93"
         )
         lbl_footer_left.grid(row=0, column=0, sticky="w", padx=16, pady=4)
@@ -5944,7 +5973,7 @@ class ModernCustomTkinterApp:
         lbl_footer_right = ctk.CTkLabel(
             footer_bar,
             text="📞 แจ้งปัญหา / ติดต่อผู้พัฒนา: 063-960-4230",
-            font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=14),
             text_color=self.color_primary
         )
         lbl_footer_right.grid(row=0, column=1, sticky="e", padx=16, pady=4)
