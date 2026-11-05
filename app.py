@@ -248,9 +248,9 @@ class ModernToolTip:
             tw.attributes("-topmost", True)
         except Exception:
             pass
-        frm = tk.Frame(tw, bg="#0f172a", padx=9, pady=5, relief="flat", highlightthickness=1, highlightbackground="#334155")
+        frm = tk.Frame(tw, bg="#1D1D1F", padx=9, pady=5, relief="flat", highlightthickness=1, highlightbackground="#3A3A3C")
         frm.pack()
-        lbl = tk.Label(frm, text=self.text, justify='left', bg="#0f172a", fg="#f8fafc", font=("Tahoma", 10, "normal"))
+        lbl = tk.Label(frm, text=self.text, justify='left', bg="#1D1D1F", fg="#F5F6FA", font=("Tahoma", 10, "normal"))
         lbl.pack()
 
     def _hide(self):
