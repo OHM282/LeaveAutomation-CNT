@@ -2336,9 +2336,10 @@ class ManualDialog(ctk.CTkToplevel):
     def __init__(self, parent, icon_path=None):
         super().__init__(parent)
         self.title("คู่มือการใช้งานระบบ CNT STAFF TIME AUTOMATION - BY WERAWAT THAMRONGDULLAPARK")
-        center_window(self, 1080, 800, parent)
-        self.minsize(960, 680)
+        center_window(self, 1180, 860, parent)
+        self.minsize(1040, 720)
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -2355,32 +2356,32 @@ class ManualDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=88)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
         header.pack(fill="x")
         
         lbl_t = ctk.CTkLabel(
             header,
             text="📖 คู่มือการใช้งานระบบ CNT STAFF TIME AUTOMATION (Universal Edition)",
-            font=ctk.CTkFont(family=self.font_family, size=21, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=28),
             text_color=COLOR_TEXT_PRIMARY
         )
-        lbl_t.pack(pady=(12, 3))
+        lbl_t.pack(pady=(14, 3))
 
         lbl_sub = ctk.CTkLabel(
             header,
             text="ขั้นตอนการทำงาน • กฎคำนวณเวลาเข้า-ออก • ระบบกันพลาด 5 ชั้น • การตั้งค่าตำแหน่งคอลัมน์\nพัฒนาโดย: คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | บมจ.คริสเตียนีและนีลเส็น (ไทย) | 📞 แจ้งปัญหา: 063-960-4230",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=COLOR_TEXT_SECONDARY
         )
-        lbl_sub.pack(pady=(0, 12))
+        lbl_sub.pack(pady=(0, 14))
 
-        tabview = ctk.CTkTabview(self, corner_radius=12)
-        tabview.pack(fill="both", expand=True, padx=18, pady=(10, 8))
+        tabview = ctk.CTkTabview(self, corner_radius=14)
+        tabview.pack(fill="both", expand=True, padx=20, pady=(10, 8))
 
         try:
             tabview._segmented_button.configure(
-                font=ctk.CTkFont(family=self.font_family, size=14, weight="bold"),
-                height=42
+                font=ctk.CTkFont(family=self.font_family_bold, size=18),
+                height=46
             )
         except Exception:
             pass
@@ -2401,38 +2402,39 @@ class ManualDialog(ctk.CTkToplevel):
         btn_close = ctk.CTkButton(
             self,
             text="ปิดหน้าต่างคู่มือ",
-            font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
             fg_color="#334155",
             hover_color="#1e293b",
-            height=42,
-            width=140,
-            corner_radius=8,
+            height=48,
+            width=160,
+            corner_radius=10,
             command=self.destroy
         )
-        btn_close.pack(pady=(4, 12))
+        btn_close.pack(pady=(6, 14))
 
     def _create_card(self, parent, badge_text, badge_color, title_text):
-        """สร้างการ์ดข้อมูลมาตรฐาน ตัวหนังสือใหญ่ อ่านง่าย สบายตา"""
-        card = ctk.CTkFrame(parent, fg_color="#ffffff", corner_radius=10, border_width=1.5, border_color="#cbd5e1")
-        card.pack(fill="x", pady=8, padx=6)
+        """สร้าง Bento Card ข้อมูลมาตรฐาน ตัวหนังสือใหญ่ อ่านง่าย สบายตา (Senior-Friendly Bento)"""
+        card = ctk.CTkFrame(parent, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+        card.pack(fill="x", pady=10, padx=8)
 
         hdr = ctk.CTkFrame(card, fg_color="transparent")
-        hdr.pack(fill="x", padx=16, pady=(12, 6))
+        hdr.pack(fill="x", padx=20, pady=(16, 8))
 
         badge = ctk.CTkLabel(
             hdr,
-            text=f" {badge_text} ",
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            text=f"  {badge_text}  ",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
             fg_color=badge_color,
             text_color="#ffffff",
-            corner_radius=6
+            corner_radius=8,
+            height=34
         )
-        badge.pack(side="left", padx=(0, 10))
+        badge.pack(side="left", padx=(0, 12))
 
         title = ctk.CTkLabel(
             hdr,
             text=title_text,
-            font=ctk.CTkFont(family=self.font_family, size=16, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=24),
             text_color="#0f172a"
         )
         title.pack(side="left")
@@ -2450,8 +2452,8 @@ class ManualDialog(ctk.CTkToplevel):
             "• เลือกไฟล์หลักของโครงการประจำงวด เช่น 'STAFF TIME-11.2026.xlsx'\n"
             "• ระบบจะตรวจสอบโครงสร้างและค้นหาชีทรายวันทั้งหมดให้โดยอัตโนมัติ (เช่น ชีท 11.10.26 ถึง 31.10.26)"
         )
-        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-        lbl1.pack(anchor="w", padx=18, pady=(0, 14))
+        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl1.pack(anchor="w", padx=22, pady=(0, 18))
 
         # ขั้นตอนที่ 2
         c2 = self._create_card(scroll, "ขั้นตอนที่ 2", "#4f46e5", "เลือกไฟล์ข้อมูลนำเข้า (วันลา หรือ ใบแจ้งเวลา)")
@@ -2461,8 +2463,8 @@ class ManualDialog(ctk.CTkToplevel):
             "• 💡 สะดวกยิ่งขึ้น: ท่านสามารถลากไฟล์มาวาง (Drag & Drop) ได้ทั้งสองช่อง หรือลากทั้ง 2 ไฟล์พร้อมกันลงโปรแกรมได้ทันที\n"
             "• สามารถเลือกทำพร้อมกันทั้ง 2 ไฟล์ หรือทำทีละไฟล์ก็ได้ตามต้องการ"
         )
-        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-        lbl2.pack(anchor="w", padx=18, pady=(0, 14))
+        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl2.pack(anchor="w", padx=22, pady=(0, 18))
 
         # ขั้นตอนที่ 3
         c3 = self._create_card(scroll, "ขั้นตอนที่ 3", "#059669", "ตรวจสอบรายการแก้ไข หรือ เริ่มประมวลผลทันที")
@@ -2471,8 +2473,8 @@ class ManualDialog(ctk.CTkToplevel):
             "• ปุ่ม '⚡ เริ่มประมวลผลและบันทึกข้อมูล': บันทึกข้อมูลและสร้างไฟล์ใหม่ทันที พร้อมออกรายงานผล Audit Report .xlsx ให้ครบถ้วน\n"
             "• ปุ่ม '📊 วิเคราะห์เวลาทำงานผิดปกติ': ตรวจจับพนักงานที่ลืมสแกนนิ้ว สแกนรอบเดียว หรือยื่นใบแจ้งเวลาซ้ำ พร้อมส่งออก Excel สรุปผลได้ทันที"
         )
-        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-        lbl3.pack(anchor="w", padx=18, pady=(0, 14))
+        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl3.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_rules(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
@@ -2494,8 +2496,8 @@ class ManualDialog(ctk.CTkToplevel):
             "3. เติมหมายเหตุอัตโนมัติ:\n"
             "   • ระบบจะเติมคำว่า 'มีใบแจ้งฯ' ลงในช่องประเภทลา (ช่อง G) ให้โดยอัตโนมัติ เพื่อให้ผู้ดูแลตรวจสอบได้ง่าย"
         )
-        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-        lbl1.pack(anchor="w", padx=18, pady=(0, 14))
+        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl1.pack(anchor="w", padx=22, pady=(0, 18))
 
         # กฎรหัสย่อวันลา
         c2 = self._create_card(scroll, "กฎรหัสวันลา", "#7c3aed", "📋 กฎรหัสย่อวันลา (ช่อง Q) และการตัดคำภาษาไทย")
@@ -2509,8 +2511,8 @@ class ManualDialog(ctk.CTkToplevel):
             "3. กรณีการลาไม่เต็มวัน (ระบุชั่วโมง):\n"
             "   • ระบบจะระบุจำนวนชั่วโมงชัดเจน เช่น 'ลาป่วย 3 ชม.' และปรับเวลาเข้า-ออกงานให้สอดคล้องกับชั่วโมงที่ลาโดยอัตโนมัติ"
         )
-        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-        lbl2.pack(anchor="w", padx=18, pady=(0, 14))
+        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl2.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_safeguards(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
@@ -2531,8 +2533,8 @@ class ManualDialog(ctk.CTkToplevel):
 
         for badge, color, title, desc in safeguards:
             c = self._create_card(scroll, badge, color, title)
-            lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-            lbl.pack(anchor="w", padx=18, pady=(0, 14))
+            lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+            lbl.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_columns(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
@@ -2552,8 +2554,8 @@ class ManualDialog(ctk.CTkToplevel):
             "• เริ่มแถวที่ 2 : แถวแรกที่เริ่มมีข้อมูลพนักงาน (ข้ามหัวตารางแถวที่ 1)\n\n"
             "💡 หากต้องการกลับไปใช้ค่าเริ่มต้น สามารถคลิกปุ่ม 'คืนค่ามาตรฐาน' บนหน้าต่างหลักได้ตลอดเวลา"
         )
-        lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-        lbl.pack(anchor="w", padx=18, pady=(0, 16))
+        lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_faq(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
@@ -2583,8 +2585,8 @@ class ManualDialog(ctk.CTkToplevel):
 
         for badge, color, q, a in faqs:
             c = self._create_card(scroll, badge, color, q)
-            lbl = ctk.CTkLabel(c, text=a, font=ctk.CTkFont(family=self.font_family, size=14), text_color="#1e293b", justify="left")
-            lbl.pack(anchor="w", padx=18, pady=(0, 14))
+            lbl = ctk.CTkLabel(c, text=a, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+            lbl.pack(anchor="w", padx=22, pady=(0, 18))
 
 
 # -------------------------------------------------------------
@@ -2602,14 +2604,15 @@ class PreviewDialog(ctk.CTkToplevel):
         self.on_proceed_callback = on_proceed_callback
         self.current_filter = "all"
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
         # ตัวแปรแบ่งหน้าเพื่อความลื่นไหล (โหลดทันที ไม่กระตุก)
         self.display_limit = 25
         self.page_size = 25
 
         self.title("ตรวจสอบรายการแก้ไขทั้งหมดในไฟล์ STAFF TIME (Pre-Check Preview)")
-        center_window(self, 1120, 780, parent)
-        self.minsize(980, 680)
+        center_window(self, 1200, 860, parent)
+        self.minsize(1060, 720)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -2626,28 +2629,28 @@ class PreviewDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
-            text="รายการที่จะแก้ไขทั้งหมดในไฟล์ STAFF TIME (Pre-Check Preview)",
-            font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
+            text="📋 รายการที่จะแก้ไขทั้งหมดในไฟล์ STAFF TIME (Pre-Check Preview)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=28),
             text_color=COLOR_TEXT_PRIMARY
         )
-        lbl_t.pack(pady=(12, 2))
+        lbl_t.pack(pady=(14, 2))
 
         lbl_sub = ctk.CTkLabel(
             header,
             text=f"งวดวันที่: {self.summary.get('date_range', '-')} | ตรวจสอบทุกจุดก่อนบันทึกลงไฟล์จริง ปลอดภัย 100%",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=COLOR_TEXT_SECONDARY
         )
-        lbl_sub.pack(pady=(0, 12))
+        lbl_sub.pack(pady=(0, 14))
 
-        # KPI Summary Bar
-        kpi_frame = ctk.CTkFrame(self, fg_color="#f8fafc", corner_radius=10, border_width=1, border_color="#e2e8f0")
-        kpi_frame.pack(fill="x", padx=16, pady=(10, 6))
+        # KPI Summary Bar (Bento Grid)
+        kpi_frame = ctk.CTkFrame(self, fg_color="transparent")
+        kpi_frame.pack(fill="x", padx=18, pady=(12, 8))
         for col_i in range(5):
             kpi_frame.grid_columnconfigure(col_i, weight=1)
 
@@ -2660,52 +2663,52 @@ class PreviewDialog(ctk.CTkToplevel):
         ]
 
         for idx, (label, val, fg_txt, bg_pill) in enumerate(kpis):
-            card = ctk.CTkFrame(kpi_frame, fg_color=bg_pill, corner_radius=8, border_width=1, border_color="#cbd5e1")
-            card.grid(row=0, column=idx, padx=6, pady=8, sticky="ew")
-            lbl_l = ctk.CTkLabel(card, text=label, font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=fg_txt)
-            lbl_l.pack(pady=(6, 1))
-            lbl_v = ctk.CTkLabel(card, text=val, font=ctk.CTkFont(family=self.font_family, size=18, weight="bold"), text_color=fg_txt)
-            lbl_v.pack(pady=(0, 6))
+            card = ctk.CTkFrame(kpi_frame, fg_color=bg_pill, corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+            card.grid(row=0, column=idx, padx=6, pady=4, sticky="nsew")
+            lbl_v = ctk.CTkLabel(card, text=val, font=ctk.CTkFont(family=self.font_family_bold, size=36), text_color=fg_txt)
+            lbl_v.pack(pady=(10, 2))
+            lbl_l = ctk.CTkLabel(card, text=label, font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#334155")
+            lbl_l.pack(pady=(0, 10))
 
         # Filter & Search Controls
         filter_bar = ctk.CTkFrame(self, fg_color="transparent")
-        filter_bar.pack(fill="x", padx=16, pady=(4, 8))
+        filter_bar.pack(fill="x", padx=18, pady=(6, 8))
         filter_bar.grid_columnconfigure(0, weight=1)
 
         self.search_entry = ctk.CTkEntry(
             filter_bar,
-            placeholder_text="ค้นหารหัสพนักงาน, ชื่อพนักงาน, หรือชีทวันที่...",
-            font=ctk.CTkFont(family=self.font_family, size=13),
-            height=38,
+            placeholder_text="🔍 ค้นหารหัสพนักงาน, ชื่อพนักงาน, หรือชีทวันที่...",
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            height=46,
             corner_radius=8
         )
         self.search_entry.grid(row=0, column=0, sticky="ew", padx=(0, 10))
         self.search_entry.bind("<KeyRelease>", lambda e: self.apply_filters())
 
         self.btn_f_all = ctk.CTkButton(
-            filter_bar, text=f"ทั้งหมด ({len(self.all_items)})", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
-            fg_color="#1a73e8", width=95, height=38, corner_radius=8,
+            filter_bar, text=f"ทั้งหมด ({len(self.all_items)})", font=ctk.CTkFont(family=self.font_family_bold, size=16),
+            fg_color="#1d4ed8", width=110, height=44, corner_radius=8,
             command=lambda: self.set_filter("all")
         )
         self.btn_f_all.grid(row=0, column=1, padx=3)
 
         self.btn_f_upd = ctk.CTkButton(
-            filter_bar, text=f"✅ จะอัปเดต ({self.summary.get('updates_count', 0)})", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
-            fg_color="#e2e8f0", text_color="#15803d", hover_color="#bbf7d0", width=120, height=38, corner_radius=8,
+            filter_bar, text=f"✅ จะอัปเดต ({self.summary.get('updates_count', 0)})", font=ctk.CTkFont(family=self.font_family_bold, size=16),
+            fg_color="#e2e8f0", text_color="#15803d", hover_color="#bbf7d0", width=135, height=44, corner_radius=8,
             command=lambda: self.set_filter("update")
         )
         self.btn_f_upd.grid(row=0, column=2, padx=3)
 
         self.btn_f_skip = ctk.CTkButton(
-            filter_bar, text=f"⚠️ ข้าม ({self.summary.get('skips_count', 0)})", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
-            fg_color="#e2e8f0", text_color="#b45309", hover_color="#fde68a", width=105, height=38, corner_radius=8,
+            filter_bar, text=f"⚠️ ข้าม ({self.summary.get('skips_count', 0)})", font=ctk.CTkFont(family=self.font_family_bold, size=16),
+            fg_color="#e2e8f0", text_color="#b45309", hover_color="#fde68a", width=120, height=44, corner_radius=8,
             command=lambda: self.set_filter("skips")
         )
         self.btn_f_skip.grid(row=0, column=3, padx=3)
 
         self.btn_f_conf = ctk.CTkButton(
-            filter_bar, text=f"⚡ ข้อมูลขัดแย้ง ({self.summary.get('conflict_count', 0)})", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
-            fg_color="#e2e8f0", text_color="#b91c1c", hover_color="#fecaca", width=130, height=38, corner_radius=8,
+            filter_bar, text=f"⚡ ขัดแย้ง ({self.summary.get('conflict_count', 0)})", font=ctk.CTkFont(family=self.font_family_bold, size=16),
+            fg_color="#e2e8f0", text_color="#b91c1c", hover_color="#fecaca", width=130, height=44, corner_radius=8,
             command=lambda: self.set_filter("conflict")
         )
         self.btn_f_conf.grid(row=0, column=4, padx=(3, 0))
@@ -2713,30 +2716,30 @@ class PreviewDialog(ctk.CTkToplevel):
         self.lbl_counter = ctk.CTkLabel(
             self,
             text=f"แสดง {min(self.display_limit, len(self.all_items))} จากทั้งหมด {len(self.all_items)} รายการ",
-            font=ctk.CTkFont(family=self.font_family, size=12),
-            text_color="#64748b"
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            text_color="#475569"
         )
-        self.lbl_counter.pack(anchor="w", padx=20, pady=(0, 4))
+        self.lbl_counter.pack(anchor="w", padx=20, pady=(0, 6))
 
         # Scrollable Container
-        self.scroll_items = ctk.CTkScrollableFrame(self, fg_color="#f1f5f9", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        self.scroll_items.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        self.scroll_items = ctk.CTkScrollableFrame(self, fg_color="#f1f5f9", corner_radius=12)
+        self.scroll_items.pack(fill="both", expand=True, padx=18, pady=(0, 10))
         self.scroll_items.grid_columnconfigure(0, weight=1)
 
         # Bottom Action Bar
         bottom_frame = ctk.CTkFrame(self, fg_color="transparent")
-        bottom_frame.pack(fill="x", padx=16, pady=(0, 12))
+        bottom_frame.pack(fill="x", padx=18, pady=(0, 12))
         bottom_frame.grid_columnconfigure(0, weight=1)
 
         btn_cancel = ctk.CTkButton(
             bottom_frame,
             text="✕ ปิดหน้าต่างตรวจสอบ",
-            font=ctk.CTkFont(family=self.font_family, size=14),
-            fg_color="#94a3b8",
-            hover_color="#64748b",
-            height=46,
-            width=180,
-            corner_radius=8,
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#334155",
+            hover_color="#1e293b",
+            height=48,
+            width=210,
+            corner_radius=10,
             command=self.destroy
         )
         btn_cancel.grid(row=0, column=1, padx=(0, 10))
@@ -2744,15 +2747,22 @@ class PreviewDialog(ctk.CTkToplevel):
         if self.on_proceed_callback:
             btn_proceed = ctk.CTkButton(
                 bottom_frame,
-                text="ยืนยันและเริ่มประมวลผลบันทึกไฟล์ทันที",
-                font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"),
+                text="⚡ ยืนยันและเริ่มประมวลผลบันทึกไฟล์ทันที",
+                font=ctk.CTkFont(family=self.font_family_bold, size=20),
                 fg_color="#f59e0b",
                 hover_color="#d97706",
-                height=46,
-                corner_radius=8,
+                height=48,
+                corner_radius=10,
                 command=self._proceed
             )
             btn_proceed.grid(row=0, column=2)
+            add_tooltip(btn_proceed, "ดำเนินการประมวลผลและบันทึกข้อมูลลงไฟล์ Excel ทันที")
+
+        add_tooltip(btn_cancel, "ปิดหน้าต่างตรวจสอบ Pre-Check")
+        add_tooltip(self.btn_f_all, "แสดงรายการแก้ไขทั้งหมด")
+        add_tooltip(self.btn_f_upd, "กรองเฉพาะรายการที่จะอัปเดตลงตาราง")
+        add_tooltip(self.btn_f_skip, "กรองเฉพาะรายการที่ระบบข้าม (เนื่องจากมีข้อมูลอยู่แล้วหรือตรงกัน)")
+        add_tooltip(self.btn_f_conf, "กรองเฉพาะรายการที่มีข้อมูลขัดแย้ง")
 
         self.render_items()
 
@@ -2760,7 +2770,7 @@ class PreviewDialog(ctk.CTkToplevel):
         self.current_filter = filter_name
         self.display_limit = self.page_size
         btns = [
-            ("all", self.btn_f_all, "#1a73e8", "#ffffff"),
+            ("all", self.btn_f_all, "#1d4ed8", "#ffffff"),
             ("update", self.btn_f_upd, "#15803d", "#ffffff"),
             ("skips", self.btn_f_skip, "#b45309", "#ffffff"),
             ("conflict", self.btn_f_conf, "#b91c1c", "#ffffff")
@@ -2814,13 +2824,15 @@ class PreviewDialog(ctk.CTkToplevel):
             widget.destroy()
 
         if not self.filtered_items:
+            empty_card = ctk.CTkFrame(self.scroll_items, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+            empty_card.pack(fill="x", pady=20, padx=6)
             empty_lbl = ctk.CTkLabel(
-                self.scroll_items,
+                empty_card,
                 text="ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา",
-                font=ctk.CTkFont(family=self.font_family, size=15),
+                font=ctk.CTkFont(family=self.font_family_bold, size=20),
                 text_color="#94a3b8"
             )
-            empty_lbl.pack(pady=40)
+            empty_lbl.pack(pady=30)
             return
 
         items_to_render = self.filtered_items[:self.display_limit]
@@ -2843,12 +2855,12 @@ class PreviewDialog(ctk.CTkToplevel):
                 badge_bg = "#fef3c7"
                 badge_fg = "#b45309"
 
-            card = ctk.CTkFrame(self.scroll_items, fg_color=card_bg, corner_radius=10, border_width=1.5, border_color=border_col)
-            card.pack(fill="x", pady=4, padx=2)
+            card = ctk.CTkFrame(self.scroll_items, fg_color=card_bg, corner_radius=12, border_width=1.5, border_color=border_col)
+            card.pack(fill="x", pady=6, padx=4)
             card.grid_columnconfigure(1, weight=1)
 
             top_line = ctk.CTkFrame(card, fg_color="transparent")
-            top_line.pack(fill="x", padx=14, pady=(10, 4))
+            top_line.pack(fill="x", padx=16, pady=(12, 6))
             top_line.grid_columnconfigure(0, weight=1)
 
             emp_disp = f"รหัส {item['emp_id']} : {item['input_name']}"
@@ -2858,45 +2870,46 @@ class PreviewDialog(ctk.CTkToplevel):
             lbl_emp = ctk.CTkLabel(
                 top_line,
                 text=f"[{idx:03d}] ชีท {item['sheet']}  |  {emp_disp}  |  ประเภท: {item['type']}",
-                font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
-                text_color="#1e293b"
+                font=ctk.CTkFont(family=self.font_family_bold, size=20),
+                text_color="#0f172a"
             )
             lbl_emp.grid(row=0, column=0, sticky="w")
 
             badge = ctk.CTkLabel(
                 top_line,
-                text=f" {item['status']} ",
-                font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+                text=f"  {item['status']}  ",
+                font=ctk.CTkFont(family=self.font_family_bold, size=16),
                 text_color=badge_fg,
                 fg_color=badge_bg,
-                corner_radius=6
+                corner_radius=8,
+                height=32
             )
             badge.grid(row=0, column=1, sticky="e")
 
             mid_line = ctk.CTkFrame(card, fg_color="transparent")
-            mid_line.pack(fill="x", padx=14, pady=(0, 4))
+            mid_line.pack(fill="x", padx=16, pady=(0, 6))
             
-            action_text = f"การดำเนินการ: {item['action']}"
+            action_text = f"• การดำเนินการ: {item['action']}"
             lbl_action = ctk.CTkLabel(
                 mid_line,
                 text=action_text,
-                font=ctk.CTkFont(family=self.font_family, size=13, weight="bold" if st == 'update' else "normal"),
+                font=ctk.CTkFont(family=self.font_family_bold if st == 'update' else self.font_family, size=18),
                 text_color="#15803d" if st == 'update' else "#334155"
             )
             lbl_action.pack(anchor="w")
 
             bot_line = ctk.CTkFrame(card, fg_color="transparent")
-            bot_line.pack(fill="x", padx=14, pady=(0, 10))
+            bot_line.pack(fill="x", padx=16, pady=(0, 12))
             
-            sub_info = f"ช่องเป้าหมาย: [{item.get('target_cells', '-')}]  |  สแกนจริงในชีท (ช่อง E): {item.get('scans', '-')}"
+            sub_info = f"• ช่องเป้าหมาย: [{item.get('target_cells', '-')}]  |  สแกนจริงในชีท (ช่อง E): {item.get('scans', '-')}"
             if item.get('detail'):
                 sub_info += f"  |  รายละเอียด: {item['detail']}"
 
             lbl_sub = ctk.CTkLabel(
                 bot_line,
                 text=sub_info,
-                font=ctk.CTkFont(family=self.font_family, size=12),
-                text_color="#64748b"
+                font=ctk.CTkFont(family=self.font_family, size=18),
+                text_color="#475569"
             )
             lbl_sub.pack(anchor="w")
 
@@ -2910,11 +2923,11 @@ class PreviewDialog(ctk.CTkToplevel):
             btn_more = ctk.CTkButton(
                 more_frame,
                 text=f"➕ แสดงเพิ่มอีก {self.page_size} รายการ (กำลังแสดง {self.display_limit} จาก {len(self.filtered_items)})",
-                font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+                font=ctk.CTkFont(family=self.font_family_bold, size=17),
                 fg_color="#e0f2fe",
                 text_color="#0369a1",
                 hover_color="#bae6fd",
-                height=40,
+                height=46,
                 corner_radius=8,
                 command=self._load_more
             )
@@ -2923,11 +2936,11 @@ class PreviewDialog(ctk.CTkToplevel):
             btn_all = ctk.CTkButton(
                 more_frame,
                 text=f"⚡ แสดงทั้งหมด ({len(self.filtered_items)} รายการ)",
-                font=ctk.CTkFont(family=self.font_family, size=13),
+                font=ctk.CTkFont(family=self.font_family_bold, size=17),
                 fg_color="#f1f5f9",
                 text_color="#475569",
                 hover_color="#e2e8f0",
-                height=40,
+                height=46,
                 corner_radius=8,
                 command=self._load_all
             )
@@ -2952,10 +2965,11 @@ class InspectorDialog(ctk.CTkToplevel):
         self.att_file = att_file
         self.col_config = col_config
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
         self.title("ระบบตรวจสอบข้อมูลรายบุคคล (Employee Quick Inspector)")
-        center_window(self, 1000, 740, parent)
-        self.minsize(880, 620)
+        center_window(self, 1160, 840, parent)
+        self.minsize(1020, 720)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -2972,47 +2986,47 @@ class InspectorDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
-            text="ระบบตรวจสอบข้อมูลรายบุคคล (Employee Quick Inspector)",
-            font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
+            text="🔍 ระบบตรวจสอบข้อมูลรายบุคคล (Employee Quick Inspector)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=28),
             text_color=COLOR_TEXT_PRIMARY
         )
-        lbl_t.pack(pady=(12, 2))
+        lbl_t.pack(pady=(14, 2))
 
         lbl_sub = ctk.CTkLabel(
             header,
             text="ตรวจสอบประวัติรายวันในไฟล์ STAFF TIME, วันลาที่ได้รับอนุมัติ และใบแจ้งเวลาทำงานของพนักงานรายบุคคล",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=COLOR_TEXT_SECONDARY
         )
-        lbl_sub.pack(pady=(0, 12))
+        lbl_sub.pack(pady=(0, 14))
 
-        search_card = ctk.CTkFrame(self, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        search_card.pack(fill="x", padx=16, pady=10)
+        search_card = ctk.CTkFrame(self, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+        search_card.pack(fill="x", padx=18, pady=(12, 8))
         search_card.grid_columnconfigure(0, weight=1)
 
         self.txt_query = ctk.CTkEntry(
             search_card,
             placeholder_text="พิมพ์รหัสพนักงาน หรือ ชื่อพนักงาน (เช่น 5539 หรือ นริศร)...",
-            font=ctk.CTkFont(family=self.font_family, size=14),
-            height=42,
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            height=48,
             corner_radius=8
         )
-        self.txt_query.grid(row=0, column=0, padx=(14, 10), pady=12, sticky="ew")
+        self.txt_query.grid(row=0, column=0, padx=(16, 12), pady=12, sticky="ew")
         self.txt_query.bind("<Return>", lambda e: self.do_search())
 
         btn_search = ctk.CTkButton(
             search_card,
-            text="ค้นหาข้อมูล",
-            font=ctk.CTkFont(family=self.font_family, size=14, weight="bold"),
+            text="🔍 ค้นหาข้อมูล",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
             fg_color="#1d4ed8",
             hover_color="#1557b0",
-            width=110,
-            height=42,
+            width=135,
+            height=48,
             corner_radius=8,
             command=self.do_search
         )
@@ -3021,32 +3035,54 @@ class InspectorDialog(ctk.CTkToplevel):
         btn_clear = ctk.CTkButton(
             search_card,
             text="✕ ล้าง",
-            font=ctk.CTkFont(family=self.font_family, size=14),
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
             fg_color="#e2e8f0",
             hover_color="#cbd5e1",
             text_color="#334155",
-            width=80,
-            height=42,
+            width=90,
+            height=48,
             corner_radius=8,
             command=self.clear_search
         )
-        btn_clear.grid(row=0, column=2, padx=(0, 14), pady=12)
+        btn_clear.grid(row=0, column=2, padx=(0, 16), pady=12)
 
         self.results_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.results_container.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+        self.results_container.pack(fill="both", expand=True, padx=18, pady=(0, 8))
+
+        # Bottom Bar with Close Button
+        bot_bar = ctk.CTkFrame(self, fg_color="transparent")
+        bot_bar.pack(fill="x", padx=18, pady=(0, 12))
+
+        btn_close = ctk.CTkButton(
+            bot_bar,
+            text="ปิดหน้าต่าง",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#334155",
+            hover_color="#1e293b",
+            height=48,
+            width=140,
+            corner_radius=10,
+            command=self.destroy
+        )
+        btn_close.pack(side="right")
+
+        add_tooltip(btn_search, "ค้นหาประวัติการทำงานของพนักงาน")
+        add_tooltip(btn_clear, "ล้างคำค้นหาและกลับสู่หน้าจอเริ่มต้น")
+        add_tooltip(btn_close, "ปิดหน้าต่างตรวจสอบรายบุคคล")
+
         self.show_initial_state()
 
     def show_initial_state(self):
         for w in self.results_container.winfo_children():
             w.destroy()
 
-        hint_card = ctk.CTkFrame(self.results_container, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
+        hint_card = ctk.CTkFrame(self.results_container, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
         hint_card.pack(fill="both", expand=True)
 
         lbl_hint = ctk.CTkLabel(
             hint_card,
-            text="กรุณาพิมพ์รหัสพนักงาน หรือ ชื่อพนักงานในช่องค้นหาด้านบน แล้วกดปุ่ม 'ค้นหาข้อมูล'\nระบบจะรวบรวมประวัติการสแกนนิ้ว, วันลาที่อนุมัติ และใบแจ้งเวลาทั้งหมดของพนักงานท่านนั้นมาแสดงทันที",
-            font=ctk.CTkFont(family=self.font_family, size=14),
+            text="กรุณาพิมพ์รหัสพนักงาน หรือ ชื่อพนักงานในช่องค้นหาด้านบน แล้วกดปุ่ม 'ค้นหาข้อมูล'\n\nระบบจะรวบรวมประวัติการสแกนนิ้ว, วันลาที่อนุมัติ และใบแจ้งเวลาทั้งหมดของพนักงานท่านนั้นมาแสดงทันที",
+            font=ctk.CTkFont(family=self.font_family, size=20),
             text_color="#64748b",
             justify="center"
         )
@@ -3071,8 +3107,8 @@ class InspectorDialog(ctk.CTkToplevel):
         lbl_loading = ctk.CTkLabel(
             self.results_container,
             text=f"⏳ กำลังค้นหาข้อมูลของ '{query}' ในไฟล์ STAFF TIME...",
-            font=ctk.CTkFont(family=self.font_family, size=15),
-            text_color="#1a73e8"
+            font=ctk.CTkFont(family=self.font_family_bold, size=22),
+            text_color="#1d4ed8"
         )
         lbl_loading.pack(pady=40)
         self.update_idletasks()
@@ -3083,50 +3119,62 @@ class InspectorDialog(ctk.CTkToplevel):
             w.destroy()
 
         if not info:
-            not_found_card = ctk.CTkFrame(self.results_container, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#fca5a5")
+            not_found_card = ctk.CTkFrame(self.results_container, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#fca5a5")
             not_found_card.pack(fill="both", expand=True)
             lbl_nf = ctk.CTkLabel(
                 not_found_card,
                 text=f"❌ ไม่พบข้อมูลพนักงานที่ตรงกับคำค้นหา: '{query}'\nกรุณาตรวจสอบรหัสหรือชื่อพนักงานอีกครั้ง",
-                font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"),
+                font=ctk.CTkFont(family=self.font_family_bold, size=22),
                 text_color="#b91c1c"
             )
             lbl_nf.pack(expand=True, pady=40)
             return
 
-        profile_card = ctk.CTkFrame(self.results_container, fg_color="#ffffff", corner_radius=10, border_width=1.5, border_color="#1a73e8")
+        profile_card = ctk.CTkFrame(self.results_container, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#3b82f6")
         profile_card.pack(fill="x", pady=(0, 8))
-        profile_card.grid_columnconfigure(0, weight=1)
 
-        top_p = ctk.CTkFrame(profile_card, fg_color="#eff6ff", corner_radius=8)
-        top_p.pack(fill="x", padx=10, pady=10)
-        top_p.grid_columnconfigure(0, weight=1)
+        top_p = ctk.CTkFrame(profile_card, fg_color="#eff6ff", corner_radius=10)
+        top_p.pack(fill="x", padx=12, pady=(10, 8))
 
         lbl_name = ctk.CTkLabel(
             top_p,
-            text=f"รหัสพนักงาน: {info['emp_id']}  |  ชื่อ-นามสกุล: {info['emp_name']}",
-            font=ctk.CTkFont(family=self.font_family, size=17, weight="bold"),
+            text=f"👤 รหัสพนักงาน: {info['emp_id']}   |   ชื่อ-นามสกุล: {info['emp_name']}",
+            font=ctk.CTkFont(family=self.font_family_bold, size=24),
             text_color="#1e40af"
         )
-        lbl_name.grid(row=0, column=0, sticky="w", padx=14, pady=8)
+        lbl_name.pack(anchor="w", padx=16, pady=10)
 
-        stats_line = (
-            f"จำนวนวันในงวด: {info['total_days_in_period']} วัน  |  "
-            f"⏱️ วันที่มีสแกนนิ้ว: {info['days_with_scans']} วัน   |   "
-            f"วันลาที่บันทึกแล้ว: {info['days_with_leaves']} วัน  |  "
-            f"วันลาที่อนุมัติ: {info['approved_leaves_count']} รายการ  |  "
-            f"⏰ ใบแจ้งเวลา: {info['attendance_notifications_count']} ฉบับ"
-        )
-        lbl_stats = ctk.CTkLabel(
-            profile_card,
-            text=stats_line,
-            font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#475569"
-        )
-        lbl_stats.pack(anchor="w", padx=14, pady=(0, 10))
+        # Bento Mini Chips Grid
+        chips_frame = ctk.CTkFrame(profile_card, fg_color="transparent")
+        chips_frame.pack(fill="x", padx=12, pady=(0, 10))
+        for ci in range(5):
+            chips_frame.grid_columnconfigure(ci, weight=1)
 
-        tabview = ctk.CTkTabview(self.results_container, corner_radius=10)
+        chips_data = [
+            (f"📅 ในงวด {info['total_days_in_period']} วัน", "#0f172a", "#f1f5f9"),
+            (f"⏱️ มีสแกน {info['days_with_scans']} วัน", "#0369a1", "#e0f2fe"),
+            (f"🏖️ วันลาบันทึกแล้ว {info['days_with_leaves']} วัน", "#b45309", "#fef3c7"),
+            (f"📋 วันลาอนุมัติ {info['approved_leaves_count']} รายการ", "#7c3aed", "#f3e8ff"),
+            (f"⏰ ใบแจ้งเวลา {info['attendance_notifications_count']} ฉบับ", "#15803d", "#dcfce7"),
+        ]
+        for c_idx, (c_text, c_fg, c_bg) in enumerate(chips_data):
+            chip = ctk.CTkLabel(
+                chips_frame,
+                text=c_text,
+                font=ctk.CTkFont(family=self.font_family_bold, size=16),
+                text_color=c_fg,
+                fg_color=c_bg,
+                corner_radius=8,
+                height=36
+            )
+            chip.grid(row=0, column=c_idx, padx=4, pady=2, sticky="ew")
+
+        tabview = ctk.CTkTabview(self.results_container, corner_radius=12)
         tabview.pack(fill="both", expand=True)
+        try:
+            tabview._segmented_button.configure(font=ctk.CTkFont(family=self.font_family_bold, size=18), height=44)
+        except Exception:
+            pass
 
         tabview.add("ตารางรายวันใน STAFF TIME")
         tabview.add(f"การลาที่ได้รับอนุมัติ ({info['approved_leaves_count']})")
@@ -3138,8 +3186,8 @@ class InspectorDialog(ctk.CTkToplevel):
         s1.pack(fill="both", expand=True)
 
         for d in info['daily_records']:
-            row_card = ctk.CTkFrame(s1, fg_color="#ffffff", corner_radius=8, border_width=1, border_color="#cbd5e1")
-            row_card.pack(fill="x", pady=3, padx=2)
+            row_card = ctk.CTkFrame(s1, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
+            row_card.pack(fill="x", pady=4, padx=2)
             row_card.grid_columnconfigure(0, weight=1)
 
             d_str = d['date'].strftime('%d/%m/%Y')
@@ -3157,12 +3205,12 @@ class InspectorDialog(ctk.CTkToplevel):
                 status_text.append(f"วันลา: {d['leave']}")
 
             top_t = f"{d_str} (ชีท {d['sheet']})  |  {' '.join(status_text)}"
-            lbl_top = ctk.CTkLabel(row_card, text=top_t, font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#0f172a")
-            lbl_top.pack(anchor="w", padx=12, pady=(6, 2))
+            lbl_top = ctk.CTkLabel(row_card, text=top_t, font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#0f172a")
+            lbl_top.pack(anchor="w", padx=14, pady=(8, 4))
 
             det_t = f"สแกนจริง (E): {d['scans']}   |   เข้า (L): {d['in_time']}   |   ออก (M): {d['out_time']}   |   รหัสย่อ (Q): {d['code']}"
-            lbl_det = ctk.CTkLabel(row_card, text=det_t, font=ctk.CTkFont(family=self.font_family, size=12), text_color="#64748b")
-            lbl_det.pack(anchor="w", padx=12, pady=(0, 6))
+            lbl_det = ctk.CTkLabel(row_card, text=det_t, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#475569")
+            lbl_det.pack(anchor="w", padx=14, pady=(0, 8))
 
         # 2. Approved Leaves Tab
         t2 = tabview.tab(f"การลาที่ได้รับอนุมัติ ({info['approved_leaves_count']})")
@@ -3170,18 +3218,18 @@ class InspectorDialog(ctk.CTkToplevel):
         s2.pack(fill="both", expand=True)
 
         if not info['approved_leaves']:
-            lbl_no = ctk.CTkLabel(s2, text="ไม่พบข้อมูลวันลาในไฟล์การลาที่ได้รับการอนุมัติ", font=ctk.CTkFont(family=self.font_family, size=13), text_color="#94a3b8")
+            lbl_no = ctk.CTkLabel(s2, text="ไม่พบข้อมูลวันลาในไฟล์การลาที่ได้รับการอนุมัติ", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#94a3b8")
             lbl_no.pack(pady=20)
         else:
             for idx, l in enumerate(info['approved_leaves'], 1):
-                c = ctk.CTkFrame(s2, fg_color="#ffffff", corner_radius=8, border_width=1, border_color="#cbd5e1")
-                c.pack(fill="x", pady=3, padx=2)
+                c = ctk.CTkFrame(s2, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
+                c.pack(fill="x", pady=4, padx=2)
                 d_str = l['date'].strftime('%d/%m/%Y')
-                lbl_l1 = ctk.CTkLabel(c, text=f"[{idx}] วันที่: {d_str}   |   ประเภท: {l['leave_type_raw']}", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#b45309")
-                lbl_l1.pack(anchor="w", padx=12, pady=(6, 2))
+                lbl_l1 = ctk.CTkLabel(c, text=f"[{idx}] วันที่: {d_str}   |   ประเภท: {l['leave_type_raw']}", font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#b45309")
+                lbl_l1.pack(anchor="w", padx=14, pady=(8, 4))
                 hrs_display = f"{l['hours']:g} ชม." if l.get('hours') is not None else ""
-                lbl_l2 = ctk.CTkLabel(c, text=f"จำนวน: {'ลาไม่เต็มวัน ' + hrs_display if l['is_partial'] else 'ลาเต็มวัน'}   |   ชื่อที่ระบุ: {l['emp_raw']}", font=ctk.CTkFont(family=self.font_family, size=12), text_color="#64748b")
-                lbl_l2.pack(anchor="w", padx=12, pady=(0, 6))
+                lbl_l2 = ctk.CTkLabel(c, text=f"จำนวน: {'ลาไม่เต็มวัน ' + hrs_display if l['is_partial'] else 'ลาเต็มวัน'}   |   ชื่อที่ระบุ: {l['emp_raw']}", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#475569")
+                lbl_l2.pack(anchor="w", padx=14, pady=(0, 8))
 
         # 3. Attendance Notifications Tab
         t3 = tabview.tab(f"ใบแจ้งการมาทำงาน ({info['attendance_notifications_count']})")
@@ -3189,19 +3237,19 @@ class InspectorDialog(ctk.CTkToplevel):
         s3.pack(fill="both", expand=True)
 
         if not info['attendance_records']:
-            lbl_no = ctk.CTkLabel(s3, text="ไม่พบข้อมูลในใบแจ้งการมาทำงาน", font=ctk.CTkFont(family=self.font_family, size=13), text_color="#94a3b8")
+            lbl_no = ctk.CTkLabel(s3, text="ไม่พบข้อมูลในใบแจ้งการมาทำงาน", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#94a3b8")
             lbl_no.pack(pady=20)
         else:
             for idx, a in enumerate(info['attendance_records'], 1):
-                c = ctk.CTkFrame(s3, fg_color="#ffffff", corner_radius=8, border_width=1, border_color="#cbd5e1")
-                c.pack(fill="x", pady=3, padx=2)
+                c = ctk.CTkFrame(s3, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
+                c.pack(fill="x", pady=4, padx=2)
                 d_str = a['date'].strftime('%d/%m/%Y')
                 t_lbl = f"{a['target_time'].hour}:{a['target_time'].minute:02d}"
                 side_lbl = "ช่วงเช้า (Check-in 07:30)" if a['target_col'] == 'L' else "ช่วงเย็น (Check-out ปัดเศษ 30 นาที)"
-                lbl_a1 = ctk.CTkLabel(c, text=f"[{idx}] วันที่: {d_str}   |   {side_lbl}", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#15803d")
-                lbl_a1.pack(anchor="w", padx=12, pady=(6, 2))
-                lbl_a2 = ctk.CTkLabel(c, text=f"เวลาที่แจ้งมา: {a['orig_time']}   ➔   ปรับเป็น: {t_lbl} ลงช่อง {a['target_col']}", font=ctk.CTkFont(family=self.font_family, size=12), text_color="#64748b")
-                lbl_a2.pack(anchor="w", padx=12, pady=(0, 6))
+                lbl_a1 = ctk.CTkLabel(c, text=f"[{idx}] วันที่: {d_str}   |   {side_lbl}", font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#15803d")
+                lbl_a1.pack(anchor="w", padx=14, pady=(8, 4))
+                lbl_a2 = ctk.CTkLabel(c, text=f"เวลาที่แจ้งมา: {a['orig_time']}   ➔   ปรับเป็น: {t_lbl} ลงช่อง {a['target_col']}", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#475569")
+                lbl_a2.pack(anchor="w", padx=14, pady=(0, 8))
 
 
 # -------------------------------------------------------------
@@ -3217,10 +3265,11 @@ class AnalyticsDialog(ctk.CTkToplevel):
         self.att_file = att_file
         self.col_config = col_config
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
         self.title("สถิติภาพรวมเวลาทำงานและวันลา (STAFF TIME Analytics)")
-        center_window(self, 960, 720, parent)
-        self.minsize(860, 620)
+        center_window(self, 1140, 840, parent)
+        self.minsize(1020, 720)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -3237,29 +3286,29 @@ class AnalyticsDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
-            text="สถิติภาพรวมเวลาทำงานและวันลา (STAFF TIME Analytics)",
-            font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
+            text="📊 สถิติภาพรวมเวลาทำงานและวันลา (STAFF TIME Analytics)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=28),
             text_color=COLOR_TEXT_PRIMARY
         )
-        lbl_t.pack(pady=(12, 2))
+        lbl_t.pack(pady=(14, 2))
 
         lbl_sub = ctk.CTkLabel(
             header,
             text="สรุปสถิติภาพรวมการลงเวลาทำงาน วันลาที่อนุมัติ และใบแจ้งเวลาประจำงวดของหน่วยงาน",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=COLOR_TEXT_SECONDARY
         )
-        lbl_sub.pack(pady=(0, 12))
+        lbl_sub.pack(pady=(0, 14))
 
         scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=16, pady=10)
+        scroll.pack(fill="both", expand=True, padx=20, pady=12)
 
-        lbl_load = ctk.CTkLabel(scroll, text="⏳ กำลังประมวลผลข้อมูลสถิติภาพรวม...", font=ctk.CTkFont(family=self.font_family, size=15), text_color="#1a73e8")
+        lbl_load = ctk.CTkLabel(scroll, text="⏳ กำลังประมวลผลข้อมูลสถิติภาพรวม...", font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#1a73e8")
         lbl_load.pack(pady=40)
         self.update_idletasks()
 
@@ -3268,69 +3317,70 @@ class AnalyticsDialog(ctk.CTkToplevel):
 
         sm = data['summary']
 
-        kpi_frame = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        kpi_frame.pack(fill="x", pady=(0, 14))
+        # Bento Grid Section: Modular Summary KPI Cards
+        kpi_frame = ctk.CTkFrame(scroll, fg_color="transparent")
+        kpi_frame.pack(fill="x", pady=(0, 16))
         for c_i in range(3):
             kpi_frame.grid_columnconfigure(c_i, weight=1)
 
         kpi_list = [
-            ("จำนวนพนักงานทั้งหมด", f"{sm.get('total_employees', 0)} คน", "#1d4ed8", "#eff6ff"),
-            ("งวดเวลาทำงาน", f"{sm.get('sheets_count', 0)} วัน", "#0f766e", "#f0fdfa"),
-            ("ช่วงวันที่", sm.get('date_range', '-'), "#0369a1", "#f0f9ff"),
-            ("ข้อมูลวันลาทั้งหมด", f"{sm.get('leave_updates', 0) + sm.get('leave_skips', 0)} รายการ", "#b45309", "#fffbeb"),
-            ("⏰ ข้อมูลใบแจ้งเวลาทั้งหมด", f"{sm.get('attend_updates', 0) + sm.get('attend_skips', 0)} ฉบับ", "#15803d", "#f0fdf4"),
-            ("รายการที่ระบบกันพลาดทำงาน", f"{sm.get('skip_scan_count', 0) + sm.get('conflict_count', 0)} จุด", "#b91c1c", "#fef2f2")
+            ("👥 จำนวนพนักงานทั้งหมด", f"{sm.get('total_employees', 0)} คน", "#1d4ed8", "#eff6ff", 36),
+            ("📅 งวดเวลาทำงาน", f"{sm.get('sheets_count', 0)} วัน", "#0f766e", "#f0fdfa", 36),
+            ("🗓️ ช่วงวันที่", sm.get('date_range', '-'), "#0369a1", "#f0f9ff", 22),
+            ("🏖️ ข้อมูลวันลาทั้งหมด", f"{sm.get('leave_updates', 0) + sm.get('leave_skips', 0)} รายการ", "#b45309", "#fffbeb", 34),
+            ("⏰ ข้อมูลใบแจ้งเวลาทั้งหมด", f"{sm.get('attend_updates', 0) + sm.get('attend_skips', 0)} ฉบับ", "#15803d", "#f0fdf4", 34),
+            ("🛡️ รายการที่ระบบกันพลาดทำงาน", f"{sm.get('skip_scan_count', 0) + sm.get('conflict_count', 0)} จุด", "#b91c1c", "#fef2f2", 34)
         ]
 
-        for idx, (title, val, fg, bg) in enumerate(kpi_list):
+        for idx, (title, val, fg, bg, font_sz) in enumerate(kpi_list):
             row_idx = idx // 3
             col_idx = idx % 3
-            p = ctk.CTkFrame(kpi_frame, fg_color=bg, corner_radius=8, border_width=1, border_color="#e2e8f0")
-            p.grid(row=row_idx, column=col_idx, padx=8, pady=8, sticky="ew")
-            l1 = ctk.CTkLabel(p, text=title, font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=fg)
-            l1.pack(pady=(8, 2))
-            l2 = ctk.CTkLabel(p, text=val, font=ctk.CTkFont(family=self.font_family, size=16, weight="bold"), text_color=fg)
-            l2.pack(pady=(0, 8))
+            p = ctk.CTkFrame(kpi_frame, fg_color=bg, corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+            p.grid(row=row_idx, column=col_idx, padx=8, pady=8, sticky="nsew")
+            l1 = ctk.CTkLabel(p, text=title, font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color=fg)
+            l1.pack(pady=(12, 4), padx=10)
+            l2 = ctk.CTkLabel(p, text=val, font=ctk.CTkFont(family=self.font_family_bold, size=font_sz), text_color=fg)
+            l2.pack(pady=(0, 12), padx=10)
 
-        # Section 1: Leave Breakdown (อ่านตรงจาก leave_type)
-        sec1 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        sec1.pack(fill="x", pady=(0, 14))
-        lbl_s1_t = ctk.CTkLabel(sec1, text="สถิติแยกตามประเภทการลา (Leave Breakdown)", font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"), text_color="#b45309")
-        lbl_s1_t.pack(anchor="w", padx=16, pady=(12, 6))
+        # Section 1: Leave Breakdown Bento Card
+        sec1 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+        sec1.pack(fill="x", pady=(0, 16))
+        lbl_s1_t = ctk.CTkLabel(sec1, text="🏖️ สถิติแยกตามประเภทการลา (Leave Breakdown)", font=ctk.CTkFont(family=self.font_family_bold, size=22), text_color="#b45309")
+        lbl_s1_t.pack(anchor="w", padx=20, pady=(16, 10))
 
         if data['leave_breakdown']:
             for l_type, cnt in sorted(data['leave_breakdown'].items(), key=lambda x: -x[1]):
-                r_box = ctk.CTkFrame(sec1, fg_color="#fffbeb", corner_radius=6)
-                r_box.pack(fill="x", padx=16, pady=3)
+                r_box = ctk.CTkFrame(sec1, fg_color="#fffbeb", corner_radius=8)
+                r_box.pack(fill="x", padx=18, pady=5)
                 r_box.grid_columnconfigure(0, weight=1)
-                l_lbl = ctk.CTkLabel(r_box, text=f"• {l_type}", font=ctk.CTkFont(family=self.font_family, size=13), text_color="#92400e")
-                l_lbl.grid(row=0, column=0, sticky="w", padx=10, pady=6)
-                c_lbl = ctk.CTkLabel(r_box, text=f"{cnt} รายการ", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#b45309")
-                c_lbl.grid(row=0, column=1, sticky="e", padx=10, pady=6)
+                l_lbl = ctk.CTkLabel(r_box, text=f"• {l_type}", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#92400e")
+                l_lbl.grid(row=0, column=0, sticky="w", padx=14, pady=10)
+                c_lbl = ctk.CTkLabel(r_box, text=f"{cnt} รายการ", font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#b45309")
+                c_lbl.grid(row=0, column=1, sticky="e", padx=14, pady=10)
         else:
-            lbl_no_l = ctk.CTkLabel(sec1, text="ไม่มีข้อมูลวันลาในงวดนี้", font=ctk.CTkFont(family=self.font_family, size=13), text_color="#94a3b8")
-            lbl_no_l.pack(anchor="w", padx=16, pady=8)
+            lbl_no_l = ctk.CTkLabel(sec1, text="ไม่มีข้อมูลวันลาในงวดนี้", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#94a3b8")
+            lbl_no_l.pack(anchor="w", padx=20, pady=(0, 16))
 
-        # Section 2: Attendance Breakdown
-        sec2 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        sec2.pack(fill="x", pady=(0, 14))
-        lbl_s2_t = ctk.CTkLabel(sec2, text="⏰ สถิติใบแจ้งการมาทำงาน (Attendance Breakdown)", font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"), text_color="#15803d")
-        lbl_s2_t.pack(anchor="w", padx=16, pady=(12, 6))
+        # Section 2: Attendance Breakdown Bento Card
+        sec2 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+        sec2.pack(fill="x", pady=(0, 16))
+        lbl_s2_t = ctk.CTkLabel(sec2, text="⏰ สถิติใบแจ้งการมาทำงาน (Attendance Breakdown)", font=ctk.CTkFont(family=self.font_family_bold, size=22), text_color="#15803d")
+        lbl_s2_t.pack(anchor="w", padx=20, pady=(16, 10))
 
         for a_type, cnt in data['attend_breakdown'].items():
-            r_box = ctk.CTkFrame(sec2, fg_color="#f0fdf4", corner_radius=6)
-            r_box.pack(fill="x", padx=16, pady=3)
+            r_box = ctk.CTkFrame(sec2, fg_color="#f0fdf4", corner_radius=8)
+            r_box.pack(fill="x", padx=18, pady=5)
             r_box.grid_columnconfigure(0, weight=1)
-            l_lbl = ctk.CTkLabel(r_box, text=f"• {a_type}", font=ctk.CTkFont(family=self.font_family, size=13), text_color="#166534")
-            l_lbl.grid(row=0, column=0, sticky="w", padx=10, pady=6)
-            c_lbl = ctk.CTkLabel(r_box, text=f"{cnt} รายการ", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#15803d")
-            c_lbl.grid(row=0, column=1, sticky="e", padx=10, pady=6)
+            l_lbl = ctk.CTkLabel(r_box, text=f"• {a_type}", font=ctk.CTkFont(family=self.font_family, size=18), text_color="#166534")
+            l_lbl.grid(row=0, column=0, sticky="w", padx=14, pady=10)
+            c_lbl = ctk.CTkLabel(r_box, text=f"{cnt} รายการ", font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#15803d")
+            c_lbl.grid(row=0, column=1, sticky="e", padx=14, pady=10)
 
-        # Section 3: Safeguards
-        sec3 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        sec3.pack(fill="x", pady=(0, 14))
-        lbl_s3_t = ctk.CTkLabel(sec3, text="การตรวจสอบความถูกต้องและความปลอดภัย (Safeguard Status)", font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"), text_color="#1e293b")
-        lbl_s3_t.pack(anchor="w", padx=16, pady=(12, 6))
+        # Section 3: Safeguards Bento Card
+        sec3 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+        sec3.pack(fill="x", pady=(0, 16))
+        lbl_s3_t = ctk.CTkLabel(sec3, text="🛡️ การตรวจสอบความถูกต้องและความปลอดภัย (Safeguard Status)", font=ctk.CTkFont(family=self.font_family_bold, size=22), text_color="#1e293b")
+        lbl_s3_t.pack(anchor="w", padx=20, pady=(16, 10))
 
         sg_items = [
             ("• สแกนนิ้วครบแล้ว (ข้ามวันลา/แจ้งเวลา เพื่อกันพลาด)", sm.get('skip_scan_count', 0)),
@@ -3340,16 +3390,32 @@ class AnalyticsDialog(ctk.CTkToplevel):
         ]
 
         for s_title, s_cnt in sg_items:
-            r_box = ctk.CTkFrame(sec3, fg_color="#f8fafc", corner_radius=6)
-            r_box.pack(fill="x", padx=16, pady=3)
+            r_box = ctk.CTkFrame(sec3, fg_color="#f8fafc", corner_radius=8)
+            r_box.pack(fill="x", padx=18, pady=5)
             r_box.grid_columnconfigure(0, weight=1)
-            l_lbl = ctk.CTkLabel(r_box, text=s_title, font=ctk.CTkFont(family=self.font_family, size=13), text_color="#334155")
-            l_lbl.grid(row=0, column=0, sticky="w", padx=10, pady=6)
-            c_lbl = ctk.CTkLabel(r_box, text=f"{s_cnt} จุด", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#0f172a")
-            c_lbl.grid(row=0, column=1, sticky="e", padx=10, pady=6)
+            l_lbl = ctk.CTkLabel(r_box, text=s_title, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#334155")
+            l_lbl.grid(row=0, column=0, sticky="w", padx=14, pady=10)
+            c_lbl = ctk.CTkLabel(r_box, text=f"{s_cnt} จุด", font=ctk.CTkFont(family=self.font_family_bold, size=20), text_color="#0f172a")
+            c_lbl.grid(row=0, column=1, sticky="e", padx=14, pady=10)
 
-        sec3_pad = ctk.CTkFrame(sec3, fg_color="transparent", height=10)
+        sec3_pad = ctk.CTkFrame(sec3, fg_color="transparent", height=12)
         sec3_pad.pack()
+
+        # Bottom Action Bar
+        bot_bar = ctk.CTkFrame(self, fg_color="transparent")
+        bot_bar.pack(fill="x", padx=20, pady=(4, 14))
+        btn_close = ctk.CTkButton(
+            bot_bar,
+            text="ปิดหน้าต่างสถิติ",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#334155",
+            hover_color="#1e293b",
+            height=48,
+            width=160,
+            corner_radius=10,
+            command=self.destroy
+        )
+        btn_close.pack(side="right")
 
 
 # -------------------------------------------------------------
@@ -3724,17 +3790,18 @@ def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=Non
 
 
 class AnomalyDialog(ctk.CTkToplevel):
-    """หน้าต่างแสดงผลการวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ"""
+    """หน้าต่างแสดงผลการวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Senior-Friendly Bento Edition)"""
     def __init__(self, parent, main_file, col_config=None, icon_path=None):
         super().__init__(parent)
         self.parent = parent
         self.main_file = main_file
         self.col_config = col_config
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
         self.title("ระบบวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Smart Attendance Anomaly Analyzer)")
-        center_window(self, 1020, 740, parent)
-        self.minsize(900, 620)
+        center_window(self, 1180, 860, parent)
+        self.minsize(1040, 720)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -3755,76 +3822,76 @@ class AnomalyDialog(ctk.CTkToplevel):
 
     def setup_ui(self):
         # 1. Header
-        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
-            text="ระบบวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Smart Anomaly Analyzer)",
-            font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
+            text="⚠️ ระบบวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Smart Anomaly Analyzer)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=28),
             text_color=COLOR_TEXT_PRIMARY
         )
-        lbl_t.pack(pady=(12, 2))
+        lbl_t.pack(pady=(14, 2))
 
         lbl_sub = ctk.CTkLabel(
             header,
             text="ตรวจจับสแกนขาเดียว, ลืมสแกนเข้า/ออก, และไม่พบการลงเวลาในวันทำงาน สำหรับทุกโครงการของ CNT",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=COLOR_TEXT_SECONDARY
         )
-        lbl_sub.pack(pady=(0, 12))
+        lbl_sub.pack(pady=(0, 14))
 
-        # 2. Summary KPI Cards
-        self.kpi_frame = ctk.CTkFrame(self, fg_color="#f8fafc", corner_radius=0)
-        self.kpi_frame.pack(fill="x", padx=16, pady=(12, 4))
+        # 2. Summary Bento KPI Cards
+        self.kpi_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.kpi_frame.pack(fill="x", padx=18, pady=(12, 6))
         for i in range(4):
             self.kpi_frame.grid_columnconfigure(i, weight=1)
 
-        self.lbl_kpi_total = self._create_kpi_card(self.kpi_frame, 0, "รายการผิดปกติทั้งหมด", "-", "#b45309", "#fffbeb")
-        self.lbl_kpi_punch = self._create_kpi_card(self.kpi_frame, 1, "ลืมสแกน (ขาเดียว)", "-", "#b91c1c", "#fef2f2")
-        self.lbl_kpi_absent = self._create_kpi_card(self.kpi_frame, 2, "ไม่พบสแกนและไม่ลา", "-", "#c2410c", "#fff7ed")
-        self.lbl_kpi_sheets = self._create_kpi_card(self.kpi_frame, 3, "จำนวนวันที่ตรวจพบ", "-", "#0369a1", "#f0f9ff")
+        self.lbl_kpi_total = self._create_kpi_card(self.kpi_frame, 0, "⚠️ รายการผิดปกติทั้งหมด", "-", "#b45309", "#fffbeb")
+        self.lbl_kpi_punch = self._create_kpi_card(self.kpi_frame, 1, "⏳ ลืมสแกน (ขาเดียว)", "-", "#b91c1c", "#fef2f2")
+        self.lbl_kpi_absent = self._create_kpi_card(self.kpi_frame, 2, "🚫 ไม่พบสแกนและไม่ลา", "-", "#c2410c", "#fff7ed")
+        self.lbl_kpi_sheets = self._create_kpi_card(self.kpi_frame, 3, "📑 จำนวนวันที่ตรวจพบ", "-", "#0369a1", "#f0f9ff")
 
-        # 2.5 Visual Attendance Distribution Gauge (UI/UX Pro Max)
-        self.gauge_frame = ctk.CTkFrame(self, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-        self.gauge_frame.pack(fill="x", padx=16, pady=(4, 6))
+        # 2.5 Visual Attendance Distribution Gauge (UI/UX Pro Max Bento)
+        self.gauge_frame = ctk.CTkFrame(self, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+        self.gauge_frame.pack(fill="x", padx=18, pady=(4, 8))
 
         gf_top = ctk.CTkFrame(self.gauge_frame, fg_color="transparent")
-        gf_top.pack(fill="x", padx=12, pady=(8, 4))
-        lbl_g_title = ctk.CTkLabel(gf_top, text="📊 สัดส่วนความสมบูรณ์ของเวลาทำงาน (Attendance Health Gauge)", font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color="#0f172a")
+        gf_top.pack(fill="x", padx=16, pady=(10, 6))
+        lbl_g_title = ctk.CTkLabel(gf_top, text="📊 สัดส่วนความสมบูรณ์ของเวลาทำงาน (Attendance Health Gauge)", font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#0f172a")
         lbl_g_title.pack(side="left")
-        self.lbl_gauge_pct = ctk.CTkLabel(gf_top, text="กำลังวิเคราะห์ข้อมูล...", font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"), text_color="#475569")
+        self.lbl_gauge_pct = ctk.CTkLabel(gf_top, text="กำลังวิเคราะห์ข้อมูล...", font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#475569")
         self.lbl_gauge_pct.pack(side="right")
 
-        self.bar_bg = ctk.CTkFrame(self.gauge_frame, fg_color="#e2e8f0", height=14, corner_radius=7)
-        self.bar_bg.pack(fill="x", padx=12, pady=(0, 8))
+        self.bar_bg = ctk.CTkFrame(self.gauge_frame, fg_color="#e2e8f0", height=18, corner_radius=9)
+        self.bar_bg.pack(fill="x", padx=16, pady=(0, 12))
         self.bar_bg.pack_propagate(False)
 
         # 3. Filter & Controls Bar
         ctrl_frame = ctk.CTkFrame(self, fg_color="transparent")
-        ctrl_frame.pack(fill="x", padx=16, pady=8)
+        ctrl_frame.pack(fill="x", padx=18, pady=8)
         ctrl_frame.grid_columnconfigure(1, weight=1)
 
         filter_box = ctk.CTkFrame(ctrl_frame, fg_color="transparent")
         filter_box.grid(row=0, column=0, sticky="w")
 
         self.btn_f_all = ctk.CTkButton(
-            filter_box, text="ทั้งหมด", width=80, height=34, corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            filter_box, text="ทั้งหมด", width=95, height=44, corner_radius=8,
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#1d4ed8", hover_color="#1e40af", command=lambda: self.set_filter("all")
         )
         self.btn_f_all.pack(side="left", padx=(0, 4))
 
         self.btn_f_punch = ctk.CTkButton(
-            filter_box, text="ลืมสแกน (ขาเดียว)", width=125, height=34, corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            filter_box, text="ลืมสแกน (ขาเดียว)", width=155, height=44, corner_radius=8,
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#f1f5f9", hover_color="#e2e8f0", text_color="#334155", command=lambda: self.set_filter("missing_punch")
         )
         self.btn_f_punch.pack(side="left", padx=4)
 
         self.btn_f_absent = ctk.CTkButton(
-            filter_box, text="ไม่พบสแกน/ไม่ลา", width=125, height=34, corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            filter_box, text="ไม่พบสแกน/ไม่ลา", width=155, height=44, corner_radius=8,
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#f1f5f9", hover_color="#e2e8f0", text_color="#334155", command=lambda: self.set_filter("unrecorded_absence")
         )
         self.btn_f_absent.pack(side="left", padx=4)
@@ -3837,8 +3904,8 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.txt_search = ctk.CTkEntry(
             search_box,
             placeholder_text="พิมพ์รหัสพนักงาน หรือชื่อพนักงานเพื่อกรอง...",
-            font=ctk.CTkFont(family=self.font_family, size=13),
-            height=36,
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            height=44,
             corner_radius=8
         )
         self.txt_search.grid(row=0, column=0, sticky="ew")
@@ -3851,10 +3918,10 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.btn_fill_sheet = ctk.CTkButton(
             action_box,
             text="📝 กรอกลงชีท \"ไม่มีแจ้งในระบบ\"",
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#1d4ed8",
             hover_color="#1e40af",
-            height=36,
+            height=44,
             corner_radius=8,
             command=self.fill_unrecorded_direct
         )
@@ -3863,28 +3930,28 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.btn_export = ctk.CTkButton(
             action_box,
             text="📥 ส่งออก Excel ฟอร์มบริษัท",
-            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#059669",
             hover_color="#047857",
-            height=36,
+            height=44,
             corner_radius=8,
             command=self.export_to_excel
         )
         self.btn_export.pack(side="left")
 
         # 4. Results List Container
-        self.list_scroll = ctk.CTkScrollableFrame(self, fg_color="#f1f5f9", corner_radius=10)
-        self.list_scroll.pack(fill="both", expand=True, padx=16, pady=(4, 10))
+        self.list_scroll = ctk.CTkScrollableFrame(self, fg_color="#f1f5f9", corner_radius=12)
+        self.list_scroll.pack(fill="both", expand=True, padx=18, pady=(4, 10))
         self.list_scroll.grid_columnconfigure(0, weight=1)
 
         # 5. Bottom Status Bar
         bot_bar = ctk.CTkFrame(self, fg_color="transparent")
-        bot_bar.pack(fill="x", padx=16, pady=(0, 10))
+        bot_bar.pack(fill="x", padx=18, pady=(0, 12))
 
         self.lbl_status = ctk.CTkLabel(
             bot_bar,
             text="กำลังโหลดข้อมูลการวิเคราะห์...",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
             text_color="#475569"
         )
         self.lbl_status.pack(side="left")
@@ -3892,12 +3959,12 @@ class AnomalyDialog(ctk.CTkToplevel):
         btn_close = ctk.CTkButton(
             bot_bar,
             text="ปิดหน้าต่าง",
-            font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
             fg_color="#334155",
             hover_color="#1e293b",
-            height=36,
-            width=110,
-            corner_radius=8,
+            height=48,
+            width=140,
+            corner_radius=10,
             command=self.destroy
         )
         btn_close.pack(side="right")
@@ -3911,12 +3978,13 @@ class AnomalyDialog(ctk.CTkToplevel):
         add_tooltip(btn_close, "ปิดหน้าต่างวิเคราะห์เวลาผิดปกติ")
 
     def _create_kpi_card(self, parent, col, title, initial_val, text_col, bg_col):
-        card = ctk.CTkFrame(parent, fg_color=bg_col, corner_radius=10, border_width=1, border_color="#cbd5e1")
-        card.grid(row=0, column=col, padx=5, pady=4, sticky="nsew")
-        lbl_v = ctk.CTkLabel(card, text=initial_val, font=ctk.CTkFont(family=self.font_family, size=22, weight="bold"), text_color=text_col)
-        lbl_v.pack(pady=(8, 2))
-        lbl_t = ctk.CTkLabel(card, text=title, font=ctk.CTkFont(family=self.font_family, size=12), text_color="#334155")
-        lbl_t.pack(pady=(0, 8))
+        """สร้าง Bento KPI Card ขนาดใหญ่ ชัดเจน อ่านง่าย สบายตา"""
+        card = ctk.CTkFrame(parent, fg_color=bg_col, corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+        card.grid(row=0, column=col, padx=6, pady=4, sticky="nsew")
+        lbl_v = ctk.CTkLabel(card, text=initial_val, font=ctk.CTkFont(family=self.font_family_bold, size=38), text_color=text_col)
+        lbl_v.pack(pady=(10, 2))
+        lbl_t = ctk.CTkLabel(card, text=title, font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#334155")
+        lbl_t.pack(pady=(0, 10))
         return lbl_v
 
     def load_data(self):
@@ -4001,29 +4069,29 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.lbl_status.configure(text=f"แสดง {len(filtered):,} รายการ จากทั้งหมด {len(self.anomalies_data):,} จุดผิดปกติ")
 
         if not filtered:
-            empty_card = ctk.CTkFrame(self.list_scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
+            empty_card = ctk.CTkFrame(self.list_scroll, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
             empty_card.pack(fill="x", pady=20, padx=6)
             lbl_empty = ctk.CTkLabel(
                 empty_card,
                 text="ไม่พบข้อมูลความผิดปกติ หรือข้อมูลการลงเวลาถูกต้องครบถ้วนสมบูรณ์ 100%",
-                font=ctk.CTkFont(family=self.font_family, size=14, weight="bold"),
+                font=ctk.CTkFont(family=self.font_family_bold, size=20),
                 text_color="#16a34a"
             )
             lbl_empty.pack(pady=30)
             return
 
         for idx, item in enumerate(filtered):
-            card = ctk.CTkFrame(self.list_scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
-            card.pack(fill="x", pady=4, padx=4)
+            card = ctk.CTkFrame(self.list_scroll, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+            card.pack(fill="x", pady=6, padx=6)
 
             top_row = ctk.CTkFrame(card, fg_color="transparent")
-            top_row.pack(fill="x", padx=14, pady=(10, 4))
+            top_row.pack(fill="x", padx=16, pady=(12, 6))
             top_row.grid_columnconfigure(0, weight=1)
 
             lbl_emp = ctk.CTkLabel(
                 top_row,
                 text=f"[{idx+1:03d}] วันที่ {item['date']} (ชีท {item['sheet']})  |  รหัส: {item['emp_id']}  -  {item['emp_name']}",
-                font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+                font=ctk.CTkFont(family=self.font_family_bold, size=20),
                 text_color="#0f172a"
             )
             lbl_emp.grid(row=0, column=0, sticky="w")
@@ -4033,30 +4101,31 @@ class AnomalyDialog(ctk.CTkToplevel):
             badge_fg = "#b91c1c" if is_punch else "#c2410c"
             badge = ctk.CTkLabel(
                 top_row,
-                text=f" {item['category_desc']} ",
-                font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+                text=f"  {item['category_desc']}  ",
+                font=ctk.CTkFont(family=self.font_family_bold, size=16),
                 fg_color=badge_bg,
                 text_color=badge_fg,
-                corner_radius=6
+                corner_radius=8,
+                height=32
             )
             badge.grid(row=0, column=1, sticky="e")
 
             mid_row = ctk.CTkFrame(card, fg_color="transparent")
-            mid_row.pack(fill="x", padx=14, pady=(0, 4))
+            mid_row.pack(fill="x", padx=16, pady=(0, 6))
             lbl_detail = ctk.CTkLabel(
                 mid_row,
                 text=f"• สแกนดิบในชีท: [{item['scan_raw']}]  |  รายละเอียด: {item['detail']}",
-                font=ctk.CTkFont(family=self.font_family, size=12),
+                font=ctk.CTkFont(family=self.font_family, size=18),
                 text_color="#334155"
             )
             lbl_detail.pack(anchor="w")
 
             bot_row = ctk.CTkFrame(card, fg_color="transparent")
-            bot_row.pack(fill="x", padx=14, pady=(0, 10))
+            bot_row.pack(fill="x", padx=16, pady=(0, 12))
             lbl_act = ctk.CTkLabel(
                 bot_row,
                 text=f"• ข้อเสนอแนะ: {item['action_needed']}",
-                font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+                font=ctk.CTkFont(family=self.font_family_bold, size=18),
                 text_color="#0369a1"
             )
             lbl_act.pack(anchor="w")
@@ -5134,7 +5203,7 @@ class ModernCustomTkinterApp:
 
         btn_inspector = ctk.CTkButton(
             nav_segmented,
-            text="ตรวจรายคน",
+            text="🔍 ตรวจรายคน",
             font=self.font_sm,
             fg_color="transparent",
             hover_color=self.color_card_bg,
@@ -5157,7 +5226,7 @@ class ModernCustomTkinterApp:
             hover_color=self.color_primary_hover,
             text_color="#ffffff",
             height=38,
-            width=135,
+            width=118,
             corner_radius=8,
             command=self.open_updater
         )
@@ -5170,7 +5239,7 @@ class ModernCustomTkinterApp:
             variable=self.theme_mode_var,
             command=self.on_theme_mode_changed,
             font=self.font_util,
-            width=220,
+            width=175,
             height=38,
             corner_radius=8,
             selected_color=self.color_primary,
@@ -5188,7 +5257,7 @@ class ModernCustomTkinterApp:
             variable=self.font_scale_var,
             command=self.on_font_scale_changed,
             font=self.font_util,
-            width=210,
+            width=165,
             height=38,
             corner_radius=8,
             selected_color=self.color_primary,
