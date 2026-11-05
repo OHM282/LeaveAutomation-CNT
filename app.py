@@ -94,7 +94,7 @@ def load_embedded_fonts():
 
 
 def get_best_ui_font():
-    """ค้นหาและเลือกฟอนต์ที่ดีที่สุดที่พร้อมใช้งาน: Prompt > SF Pro Display > IBM Plex Sans Thai > Leelawadee UI > Segoe UI > Tahoma"""
+    """ค้นหาและเลือกฟอนต์ที่ดีที่สุดที่พร้อมใช้งาน: DB Airy Std Rounded Med > DB Airy Std Rounded > DB Airy Std Med > DB Airy Std > Prompt > SF Pro Display > IBM Plex Sans Thai > Leelawadee UI > Segoe UI > Tahoma"""
     try:
         import tkinter as tk
         r = tk.Tk()
@@ -104,7 +104,18 @@ def get_best_ui_font():
     except Exception:
         fams = set()
 
-    for c in ["Prompt", "SF Pro Display", "IBM Plex Sans Thai", "Leelawadee UI", "Segoe UI", "Tahoma"]:
+    for c in [
+        "DB Airy Std Rounded Med",
+        "DB Airy Std Rounded",
+        "DB Airy Std Med",
+        "DB Airy Std",
+        "Prompt",
+        "SF Pro Display",
+        "IBM Plex Sans Thai",
+        "Leelawadee UI",
+        "Segoe UI",
+        "Tahoma"
+    ]:
         if c in fams:
             return c
     return "Tahoma"
@@ -5093,7 +5104,7 @@ class ModernCustomTkinterApp:
         utility_box = ctk.CTkFrame(header_frame, fg_color="transparent")
         utility_box.grid(row=0, column=2, sticky="e", padx=(0, 16), pady=8)
 
-        self.font_util = ctk.CTkFont(family=self.font_family, size=11, weight="bold")
+        self.font_util = ctk.CTkFont(family=self.font_family, size=12)
 
         self.btn_update = ctk.CTkButton(
             utility_box,
