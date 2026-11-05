@@ -1,5 +1,5 @@
 # สถาปัตยกรรมระบบ (System Architecture)
-## โครงการ: CNT STAFF TIME AUTOMATION v1.2.8
+## โครงการ: CNT STAFF TIME AUTOMATION v1.2.9
 ### บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) — Christiani & Nielsen (Thai) PCL.
 ### ผู้พัฒนาหลัก: คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | ติดต่อ: 063-960-4230
 

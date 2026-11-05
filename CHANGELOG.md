@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.9] - 2026-11-05 (Universal Edition — Senior-Friendly Typography & Anti-Clipping Architecture)
+
+### Added
+- **Senior-Friendly DB Airy Std Rounded Scale:**
+  - Scaled base font hierarchy across the entire application: Title (28px), Section Headings (18px), Body/Buttons (16px), Primary CTA (20px), Console Log (15px).
+  - High-DPI legibility enhancement for high-resolution displays.
+- **Workflow Stepper 2-Row Vertical Stack:**
+  - Redesigned 6 workflow step cards into a 2-row vertical stack (`height=48px`) where step titles and subtitles have full horizontal width.
+  - Completely resolved horizontal subtitle truncation (e.g., `✓ พร้อมใช้งาน`, `✓ กำหนดแล้ว` no longer cut off).
+- **Proportional Component Expansion:**
+  - Expanded Header height to 60px, Segmented buttons to 195px / 185px, and Navigation pills to 34px.
+  - Expanded Source File entry boxes to 40px height, browse buttons to 100x40px, and chips to 48px height.
+- **Dynamic Tag Fonts for Activity Log:**
+  - Activity log tags (`tag_success`, `tag_skip`, `tag_warn`, `tag_info`, `tag_normal`) now bind directly to dynamic named CTkFonts, retaining scalable sizes across theme switches and font zooms.
+
+### Fixed
+- Fixed developer name typo in all locations to คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK).
+- Fixed Windows GDI algorithmic bolding issue by utilizing natural medium weight font.
+
 ## [1.2.8] - 2026-11-05 (Universal Edition — Microsoft Fluent Premium Adaptive Redesign)
 
 ### Added

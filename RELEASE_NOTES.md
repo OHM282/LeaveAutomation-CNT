@@ -1,6 +1,6 @@
 # Release Notes: CNT STAFF TIME AUTOMATION
 
-## เวอร์ชัน 1.2.8 (Universal Edition — Microsoft Fluent Premium Adaptive Redesign)
+## เวอร์ชัน 1.2.9 (Universal Edition — Senior-Friendly Typography & Anti-Clipping Architecture)
 **วันที่ปล่อยอัปเดต:** 5 พฤศจิกายน 2026  
 **ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip`  
 **GitHub Repository:** `OHM282/LeaveAutomation-CNT`  
@@ -9,32 +9,37 @@
 
 ---
 
-### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.2.8 (Microsoft Fluent 2 Redesign)
+### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.2.9 (Senior-Friendly & Layout Harmony)
 
-#### 1. ยกระดับ Visual Language เป็น Microsoft Fluent 2 Adaptive (Windows 11 Mica / Acrylic Inspired)
-- **ระบบธีมปรับตัวอัจฉริยะ 3 โหมด (Adaptive Theme Engine):**
-  - **🖥️ ระบบ (System Default):** ซิงค์ตามธีม Windows 11 อัตโนมัติ (ตรวจจับผ่าน `darkdetect`)
-  - **☀️ สว่าง (Fluent Light Mode):** พื้นหลัง `#F3F5F9`, การ์ดลอยตัว `#FFFFFF`, เส้นขอบ Fluent `#E2E7EF`, สีฟ้า Accent `#2563EB`, ตัวหนังสือคมชัด `#1D2939`
-  - **🌙 มืด (Fluent Dark Mode):** พื้นหลัง `#171A21`, การ์ดมืดสุขุม `#222731`, พื้นผิวรอง `#2D3542`, เส้นขอบ `#384252`, สีฟ้า Accent `#3B82F6`, ตัวหนังสืออ่านสบายตา `#F1F5F9`
-  - **การจดจำถาวร:** บันทึกสถานะธีมลงใน `settings.json` และกู้คืนธีมเดิมทันทีเมื่อเปิดโปรแกรมใหม่
-- **Native Windows 11 Titlebar DWM Auto-Sync:**
-  - สลับไตเติลบาร์ของ Windows 11 ให้เป็นโหมดมืดหรือสว่างตามธีมที่เลือกอย่างสมบูรณ์แบบ ผ่าน Windows DWM API (`DwmSetWindowAttribute`)
+#### 1. ยกระดับขนาดตัวอักษรให้อ่านง่าย สบายตา (Senior-Friendly DB Airy Scale)
+- **ปรับสเกลขนาดตัวอักษรทุกระดับ:** 
+  - หัวเรื่องหลัก (Title): ขยายเป็น `28px` (จากเดิม 24px)
+  - หัวข้อย่อย (H2): ขยายเป็น `18px` (จากเดิม 16px)
+  - ข้อความเนื้อหา (Body): ขยายเป็น `16px` (จากเดิม 14px)
+  - ปุ่มกด (Buttons): ขยายเป็น `16px` (จากเดิม 14px)
+  - ปุ่มดำเนินการหลัก (Primary CTA): ขยายเป็น `20px` (จากเดิม 18px)
+  - คอนโซลระบบ (Activity Log): ปรับขนาดเป็น `15px` ทั้งข้อความปกติและข้อความเน้นสถานะ
+- **รองรับฟอนต์ DB Airy Std Rounded Med:** แสดงผลโค้งมน พรีเมียม คมชัดระดับ Retina และป้องกันปัญหา GDI Algorithmic Bolding
 
-#### 2. ฝังชุดฟอนต์พรีเมียมในตัว (Embedded Dynamic Font Engine)
-- **แก้ปัญหาฟอนต์เก่ากระด้าง (Tahoma):** ฝังชุดฟอนต์โมเดิร์นมาตรฐานสากลเข้าตัวโปรแกรมโดยตรง ได้แก่ **`Prompt` (โดย คัดสรร ดีมาก / Cadson Demak — สไตล์ไทยไร้หัวแบบเดียวกับ Apple/Windows 11)**, **`SF Pro Display`**, และ **`IBM Plex Sans Thai`**
-- **เทคโนโลยี Windows GDI Private Resource:** เรียกใช้ `AddFontResourceExW` โหลดฟอนต์เข้าหน่วยความจำประจำ Session ทันที **ไม่ต้องติดตั้งฟอนต์ลงใน Windows และไม่ต้องใช้สิทธิ์ Admin** ทุกเครื่องเปิดมาจะเห็นตัวหนังสือคมกริบ สวยงามระดับแอปพลิเคชันเชิงพาณิชย์มืออาชีพ
+#### 2. แก้ปัญหาข้อความล้นกรอบและการตัดตก 100% (Anti-Clipping Architecture)
+- **Workflow Stepper แบบ 2 แถวแนวตั้ง (Stacked 2-Row Layout):** 
+  - ปรับการ์ดขั้นตอนทั้ง 6 ขั้นตอนให้แยกหัวข้อ (`lbl_t`) และสถานะ (`lbl_sub`) ออกเป็นคนละแถวแนวตั้ง ความสูงการ์ด `48px`
+  - ขจัดปัญหาข้อความสถานะด้านขวาโดนตัดตก (เช่น `✓ พร้อมใช้`, `✓ กำหนดแล้`) แสดงผลได้เต็มคำ `✓ พร้อมใช้งาน`, `✓ กำหนดแล้ว` อย่างสวยงามทุกสเกล
+- **ขยายพื้นที่ Command Bar และ Utility Header:**
+  - เพิ่มความสูง Header เป็น `60px`
+  - ปรับความกว้างปุ่มสลับธีม (`seg_theme`) เป็น `195px` และปุ่มสเกลตัวอักษร (`seg_font`) เป็น `185px`
+  - ขยายปุ่มนำทางด้านบน (`📖 คู่มือ`, `📊 สถิติ`, `⚠️ ตรวจผิดปกติ`, `ตรวจรายคน`) เป็นความสูง `34px`
+- **ขยายกล่องข้อความและปุ่มฝั่ง Source Files Hub:**
+  - กล่อง Input กรอก Path ไฟล์ (`txt_main`, `txt_appr`, `txt_att`): ปรับความสูงเป็น `40px`
+  - ปุ่มเลือกไฟล์ (`เลือกไฟล์...`): ปรับขนาดเป็น `100x40px`
+  - ชิปไฟล์ (`chip_main`, `chip_appr`, `chip_att`): ปรับความสูงเป็น `48px` พร้อมปุ่มเปลี่ยน/ล้างขนาด `32px`
 
-#### 3. ปรับปรุง Developer Activity Console & Toolbar
-- **แท็บคัดกรองสถานะข้อความ (Status Filters):** กรองดูเฉพาะ `ทั้งหมด`, `✓ สำเร็จ`, `ℹ️ ข้อมูล`, หรือ `⚠️ เตือน/ผิดพลาด` ได้ทันที
-- **ปุ่มอำนวยความสะดวก:** ปุ่มคัดลอก Log ทั้งหมดลง Clipboard และปุ่มล้างหน้าจอ
-- **Monospace Font:** ตัวอักษรแสดงผลเรียงตรงบรรทัด อ่านง่าย พร้อม Timestamp ทุกแถว
+#### 3. พัฒนาระบบ Activity Log ให้ปรับขนาดตาม Theme และ Scaler อัตโนมัติ
+- ปรับ Textbox Tags (`tag_success`, `tag_skip`, `tag_warn`, `tag_info`, `tag_normal`) ให้ผูกกับตัวแปร Named CTkFont
+- เมื่อสลับขนาดฟอนต์ (100% ➔ 115% ➔ 125%) หรือสลับโหมดธีม (Light ↔ Dark) ข้อความใน Terminal จะปรับสเกลขนาดและสีสันอย่างถูกต้อง ไม่ถูกบังคับกลับไปเป็นขนาด 12px
 
-#### 4. ป้องกัน Layout Overflow & ปุ่มล้างหาย 100%
-- **3-Column Grid File Chips:** ล็อคปุ่ม "เปลี่ยน..." และ "ล้าง" ติดขอบขวาเสมอ (`sticky="e"`) ไม่ว่าชื่อไฟล์จะยาวเพียงใด
-- **Smart Middle Ellipsis:** ตัดทอนชื่อไฟล์ยาวให้อยู่ในกรอบ พร้อมแสดง Tooltip ชื่อเต็มและโฟลเดอร์เมื่อนำเมาส์ไปชี้
-
-#### 5. ตรรกะคำนวณและประมวลผล 100% ปลอดภัย (Zero Regression)
-- กฎปัดเศษเวลา 30 นาที, เวลาออกวันอาทิตย์/วันหยุด 15:00 น., และการจับคู่วันลา CNTIWEB ผ่านชุดทดสอบ [test_rules.py](file:///C:/Users/ohm_2/.gemini/antigravity/scratch/leave_automation/test_rules.py) ครบ 100%
+#### 4. ตรรกะคำนวณและประมวลผลปลอดภัย 100% (Strict Business Logic Preservation)
+- กฎการปัดเศษ 30 นาที, เวลาสแกนออกวันอาทิตย์ 15:00 น., การแปลงข้อมูล Excel openpyxl และการจับคู่วันลา CNTIWEB ผ่านการทดสอบระดับ Regression Test ครบถ้วน 100% (14/14 Suites)
 
 ---
 

@@ -1,5 +1,5 @@
 # เอกสารบันทึกชุดทดสอบระบบและการป้องกันการถดถอย (Regression Testing Protocol)
-## โครงการ: CNT STAFF TIME AUTOMATION v1.2.8
+## โครงการ: CNT STAFF TIME AUTOMATION v1.2.9
 ### บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) — Christiani & Nielsen (Thai) PCL.
 ### สถานะ: ผ่านการทดสอบ 100% สมบูรณ์ทุกโมดูล (ALL TESTS PASSED SUCCESSFULLY)
 

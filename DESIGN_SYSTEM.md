@@ -1,6 +1,6 @@
 # คู่มือระบบการออกแบบ (Design System Specification)
 ## สไตล์: Apple Liquid Glass — Soft Light Premium Edition
-### โครงการ: CNT STAFF TIME AUTOMATION v1.2.8
+### โครงการ: CNT STAFF TIME AUTOMATION v1.2.9
 ### บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) — Christiani & Nielsen (Thai) PCL.
 
 ---
