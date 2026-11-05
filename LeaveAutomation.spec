@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all
 import glob, os
 
-datas = [('clock.ico', '.'), ('cnt_logo.png', '.')]
+datas = [('clock.ico', '.'), ('cnt_logo.png', '.'), ('assets/fonts/*', 'assets/fonts')]
 binaries = []
 hiddenimports = ['windnd']
 tmp_ret = collect_all('customtkinter')

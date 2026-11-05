@@ -58,15 +58,9 @@ import pandas as pd
 from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
 
-# ตั้งค่าธีม CustomTkinter
-ctk.set_appearance_mode("light")
-ctk.set_default_color_theme("blue")
-
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
 APP_VERSION = "1.2.8"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
-DEFAULT_UI_FONT = "Tahoma"
-
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -77,6 +71,105 @@ def get_resource_path(relative_name):
     if hasattr(sys, '_MEIPASS'):
         return os.path.join(sys._MEIPASS, relative_name)
     return os.path.join(os.path.abspath(os.path.dirname(__file__)), relative_name)
+
+
+def load_embedded_fonts():
+    """ลงทะเบียนฟอนต์ที่ฝังมากับโปรแกรม (Prompt, SF Pro Display, IBM Plex Sans Thai) เข้าสู่หน่วยความจำของ Windows ชั่วคราว"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        AddFontResourceExW = ctypes.windll.gdi32.AddFontResourceExW
+        AddFontResourceExW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+        AddFontResourceExW.restype = ctypes.c_int
+        FR_PRIVATE = 0x10
+
+        fonts_dir = get_resource_path(os.path.join("assets", "fonts"))
+        if os.path.exists(fonts_dir):
+            for fname in os.listdir(fonts_dir):
+                if fname.lower().endswith((".ttf", ".otf")):
+                    fpath = os.path.join(fonts_dir, fname)
+                    AddFontResourceExW(fpath, FR_PRIVATE, 0)
+    except Exception:
+        pass
+
+
+def get_best_ui_font():
+    """ค้นหาและเลือกฟอนต์ที่ดีที่สุดที่พร้อมใช้งาน: Prompt > SF Pro Display > IBM Plex Sans Thai > Leelawadee UI > Segoe UI > Tahoma"""
+    try:
+        import tkinter as tk
+        r = tk.Tk()
+        r.withdraw()
+        fams = set(r.tk.call("font", "families"))
+        r.destroy()
+    except Exception:
+        fams = set()
+
+    for c in ["Prompt", "SF Pro Display", "IBM Plex Sans Thai", "Leelawadee UI", "Segoe UI", "Tahoma"]:
+        if c in fams:
+            return c
+    return "Tahoma"
+
+
+# โหลดฟอนต์พรีเมียมเข้าระบบและเลือกลำดับฟอนต์ที่ดีที่สุด
+load_embedded_fonts()
+DEFAULT_UI_FONT = get_best_ui_font()
+
+# -------------------------------------------------------------
+# Microsoft Fluent 2 Design Tokens (Adaptive Dual-Mode)
+# -------------------------------------------------------------
+FLUENT_LIGHT = {
+    "bg": "#F3F5F9",
+    "surface": "#FFFFFF",
+    "subtle_surface": "#E8EDF5",
+    "primary_text": "#1D2939",
+    "secondary_text": "#667085",
+    "border": "#E2E7EF",
+    "accent": "#2563EB",
+    "accent_hover": "#1D4ED8",
+    "success": "#16865C",
+    "success_hover": "#116746",
+    "warning": "#A96808",
+    "error": "#C93636",
+    "console_bg": "#1E222B",
+    "console_text": "#E5E7EB",
+}
+
+FLUENT_DARK = {
+    "bg": "#171A21",
+    "surface": "#222731",
+    "subtle_surface": "#2D3542",
+    "primary_text": "#F1F5F9",
+    "secondary_text": "#AAB4C3",
+    "border": "#384252",
+    "accent": "#3B82F6",
+    "accent_hover": "#2563EB",
+    "success": "#34D399",
+    "success_hover": "#10B981",
+    "warning": "#FBBF24",
+    "error": "#F87171",
+    "console_bg": "#12141A",
+    "console_text": "#E2E8F0",
+}
+
+# Semantic Dual-Tuple Tokens สำหรับ CustomTkinter (Light, Dark)
+COLOR_APP_BG = (FLUENT_LIGHT["bg"], FLUENT_DARK["bg"])
+COLOR_SURFACE = (FLUENT_LIGHT["surface"], FLUENT_DARK["surface"])
+COLOR_SUBTLE_SURFACE = (FLUENT_LIGHT["subtle_surface"], FLUENT_DARK["subtle_surface"])
+COLOR_TEXT_PRIMARY = (FLUENT_LIGHT["primary_text"], FLUENT_DARK["primary_text"])
+COLOR_TEXT_SECONDARY = (FLUENT_LIGHT["secondary_text"], FLUENT_DARK["secondary_text"])
+COLOR_BORDER = (FLUENT_LIGHT["border"], FLUENT_DARK["border"])
+COLOR_ACCENT = (FLUENT_LIGHT["accent"], FLUENT_DARK["accent"])
+COLOR_ACCENT_HOVER = (FLUENT_LIGHT["accent_hover"], FLUENT_DARK["accent_hover"])
+COLOR_SUCCESS = (FLUENT_LIGHT["success"], FLUENT_DARK["success"])
+COLOR_SUCCESS_HOVER = (FLUENT_LIGHT["success_hover"], FLUENT_DARK["success_hover"])
+COLOR_WARNING = (FLUENT_LIGHT["warning"], FLUENT_DARK["warning"])
+COLOR_ERROR = (FLUENT_LIGHT["error"], FLUENT_DARK["error"])
+COLOR_CONSOLE_BG = (FLUENT_LIGHT["console_bg"], FLUENT_DARK["console_bg"])
+COLOR_CONSOLE_TEXT = (FLUENT_LIGHT["console_text"], FLUENT_DARK["console_text"])
+
+# ตั้งค่าธีม CustomTkinter เบื้องต้น
+ctk.set_appearance_mode("system")
+ctk.set_default_color_theme("blue")
 
 
 def get_settings_file_path():
@@ -127,28 +220,46 @@ def center_window(window, width, height, parent=None):
     window.geometry(f"{width}x{height}+{x}+{y}")
 
 
-def apply_windows_titlebar_theme(window, hex_color="#FFFFFF", text_color="#1D1D1F"):
-    """ปรับแต่งสี Title Bar ของ Windows 11 ให้เป็นสี Soft Light ตาม Apple Design Language ด้วย Windows DWM API"""
+def apply_windows_titlebar_theme(window, theme_mode="system", hex_color=None, text_color=None):
+    """ปรับแต่งสี Title Bar ของ Windows 11 ให้เป็นสไตล์ Microsoft Fluent 2 รองรับ Adaptive System, Light, Dark ด้วย Windows DWM API"""
     try:
         import ctypes
+        import darkdetect
         window.update_idletasks()
         hwnd = ctypes.windll.user32.GetAncestor(window.winfo_id(), 2)
         if not hwnd:
             hwnd = window.winfo_id()
+
+        is_dark = False
+        mode_str = str(theme_mode).strip().lower()
+        if mode_str == "dark":
+            is_dark = True
+        elif mode_str == "light":
+            is_dark = False
+        else:
+            try:
+                is_dark = (darkdetect.theme() == "Dark")
+            except Exception:
+                is_dark = False
+
         # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (0 = Light, 1 = Dark)
-        dark_mode = ctypes.c_int(0)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode))
+        dark_mode_val = ctypes.c_int(1 if is_dark else 0)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark_mode_val), ctypes.sizeof(dark_mode_val))
+
         # DWMWA_CAPTION_COLOR = 35 (Windows 11 Build 22000+)
-        r = int(hex_color[1:3], 16)
-        g = int(hex_color[3:5], 16)
-        b = int(hex_color[5:7], 16)
+        caption_hex = hex_color or (FLUENT_DARK["surface"] if is_dark else FLUENT_LIGHT["surface"])
+        r = int(caption_hex[1:3], 16)
+        g = int(caption_hex[3:5], 16)
+        b = int(caption_hex[5:7], 16)
         color_bgr = (b << 16) | (g << 8) | r
         c_color = ctypes.c_int(color_bgr)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(c_color), ctypes.sizeof(c_color))
+
         # DWMWA_TEXT_COLOR = 36
-        tr = int(text_color[1:3], 16)
-        tg = int(text_color[3:5], 16)
-        tb = int(text_color[5:7], 16)
+        txt_hex = text_color or (FLUENT_DARK["primary_text"] if is_dark else FLUENT_LIGHT["primary_text"])
+        tr = int(txt_hex[1:3], 16)
+        tg = int(txt_hex[3:5], 16)
+        tb = int(txt_hex[5:7], 16)
         t_bgr = (tb << 16) | (tg << 8) | tr
         c_text = ctypes.c_int(t_bgr)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(c_text), ctypes.sizeof(c_text))
@@ -248,9 +359,26 @@ class ModernToolTip:
             tw.attributes("-topmost", True)
         except Exception:
             pass
-        frm = tk.Frame(tw, bg="#1D1D1F", padx=9, pady=5, relief="flat", highlightthickness=1, highlightbackground="#3A3A3C")
+        is_dark = False
+        try:
+            import darkdetect
+            mode = ctk.get_appearance_mode().lower()
+            if mode == "dark":
+                is_dark = True
+            elif mode == "light":
+                is_dark = False
+            else:
+                is_dark = (darkdetect.theme() == "Dark")
+        except Exception:
+            pass
+
+        bg_col = "#222731" if is_dark else "#FFFFFF"
+        fg_col = "#F1F5F9" if is_dark else "#1D2939"
+        border_col = "#384252" if is_dark else "#E2E7EF"
+
+        frm = tk.Frame(tw, bg=bg_col, padx=10, pady=6, relief="flat", highlightthickness=1, highlightbackground=border_col)
         frm.pack()
-        lbl = tk.Label(frm, text=self.text, justify='left', bg="#1D1D1F", fg="#F5F6FA", font=("Tahoma", 10, "normal"))
+        lbl = tk.Label(frm, text=self.text, justify='left', bg=bg_col, fg=fg_col, font=(DEFAULT_UI_FONT, 10, "normal"))
         lbl.pack()
 
     def _hide(self):
@@ -2180,7 +2308,7 @@ class ManualDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, "#0f172a")
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -2188,14 +2316,14 @@ class ManualDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color="#0f172a", corner_radius=0, height=88)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=88)
         header.pack(fill="x")
         
         lbl_t = ctk.CTkLabel(
             header,
             text="📖 คู่มือการใช้งานระบบ CNT STAFF TIME AUTOMATION (Universal Edition)",
             font=ctk.CTkFont(family=self.font_family, size=21, weight="bold"),
-            text_color="#ffffff"
+            text_color=COLOR_TEXT_PRIMARY
         )
         lbl_t.pack(pady=(12, 3))
 
@@ -2203,7 +2331,7 @@ class ManualDialog(ctk.CTkToplevel):
             header,
             text="ขั้นตอนการทำงาน • กฎคำนวณเวลาเข้า-ออก • ระบบกันพลาด 5 ชั้น • การตั้งค่าตำแหน่งคอลัมน์\nพัฒนาโดย: คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | บมจ.คริสเตียนีและนีลเส็น (ไทย) | 📞 แจ้งปัญหา: 063-960-4230",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#93c5fd"
+            text_color=COLOR_TEXT_SECONDARY
         )
         lbl_sub.pack(pady=(0, 12))
 
@@ -2451,7 +2579,7 @@ class PreviewDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, "#0f172a")
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -2459,14 +2587,14 @@ class PreviewDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color="#0f172a", corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
             text="รายการที่จะแก้ไขทั้งหมดในไฟล์ STAFF TIME (Pre-Check Preview)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
-            text_color="#ffffff"
+            text_color=COLOR_TEXT_PRIMARY
         )
         lbl_t.pack(pady=(12, 2))
 
@@ -2474,7 +2602,7 @@ class PreviewDialog(ctk.CTkToplevel):
             header,
             text=f"งวดวันที่: {self.summary.get('date_range', '-')} | ตรวจสอบทุกจุดก่อนบันทึกลงไฟล์จริง ปลอดภัย 100%",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#93c5fd"
+            text_color=COLOR_TEXT_SECONDARY
         )
         lbl_sub.pack(pady=(0, 12))
 
@@ -2797,7 +2925,7 @@ class InspectorDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, "#0f172a")
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -2805,14 +2933,14 @@ class InspectorDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color="#0f172a", corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
             text="ระบบตรวจสอบข้อมูลรายบุคคล (Employee Quick Inspector)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
-            text_color="#ffffff"
+            text_color=COLOR_TEXT_PRIMARY
         )
         lbl_t.pack(pady=(12, 2))
 
@@ -2820,7 +2948,7 @@ class InspectorDialog(ctk.CTkToplevel):
             header,
             text="ตรวจสอบประวัติรายวันในไฟล์ STAFF TIME, วันลาที่ได้รับอนุมัติ และใบแจ้งเวลาทำงานของพนักงานรายบุคคล",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#fef08a"
+            text_color=COLOR_TEXT_SECONDARY
         )
         lbl_sub.pack(pady=(0, 12))
 
@@ -3062,7 +3190,7 @@ class AnalyticsDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, "#0f172a")
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -3070,14 +3198,14 @@ class AnalyticsDialog(ctk.CTkToplevel):
         self.focus_force()
 
     def setup_ui(self):
-        header = ctk.CTkFrame(self, fg_color="#0f172a", corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
             text="สถิติภาพรวมเวลาทำงานและวันลา (STAFF TIME Analytics)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
-            text_color="#ffffff"
+            text_color=COLOR_TEXT_PRIMARY
         )
         lbl_t.pack(pady=(12, 2))
 
@@ -3085,7 +3213,7 @@ class AnalyticsDialog(ctk.CTkToplevel):
             header,
             text="สรุปสถิติภาพรวมการลงเวลาทำงาน วันลาที่อนุมัติ และใบแจ้งเวลาประจำงวดของหน่วยงาน",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#cbd5e1"
+            text_color=COLOR_TEXT_SECONDARY
         )
         lbl_sub.pack(pady=(0, 12))
 
@@ -3580,7 +3708,7 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.anomalies_data = []
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, "#0f172a")
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
         self.load_data()
 
         self.grab_set()
@@ -3588,14 +3716,14 @@ class AnomalyDialog(ctk.CTkToplevel):
 
     def setup_ui(self):
         # 1. Header
-        header = ctk.CTkFrame(self, fg_color="#0f172a", corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
             text="ระบบวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Smart Anomaly Analyzer)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
-            text_color="#ffffff"
+            text_color=COLOR_TEXT_PRIMARY
         )
         lbl_t.pack(pady=(12, 2))
 
@@ -3603,7 +3731,7 @@ class AnomalyDialog(ctk.CTkToplevel):
             header,
             text="ตรวจจับสแกนขาเดียว, ลืมสแกนเข้า/ออก, และไม่พบการลงเวลาในวันทำงาน สำหรับทุกโครงการของ CNT",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#cbd5e1"
+            text_color=COLOR_TEXT_SECONDARY
         )
         lbl_sub.pack(pady=(0, 12))
 
@@ -4104,7 +4232,7 @@ class UpdateDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, "#0f172a")
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -4116,14 +4244,14 @@ class UpdateDialog(ctk.CTkToplevel):
 
     def setup_ui(self):
         # แถบหัวเรื่องสีฟ้า Google Blue
-        header = ctk.CTkFrame(self, fg_color="#0f172a", corner_radius=0, height=80)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
             text="ระบบอัปเดตโปรแกรมอัตโนมัติ (Live Auto-Updater)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
-            text_color="#ffffff"
+            text_color=COLOR_TEXT_PRIMARY
         )
         lbl_t.pack(pady=(12, 2))
 
@@ -4131,7 +4259,7 @@ class UpdateDialog(ctk.CTkToplevel):
             header,
             text="ตรวจสอบและติดตั้งเวอร์ชันใหม่ล่าสุดจาก GitHub Releases (OHM282/LeaveAutomation-CNT)",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color="#cbd5e1"
+            text_color=COLOR_TEXT_SECONDARY
         )
         lbl_sub.pack(pady=(0, 12))
 
@@ -4633,6 +4761,12 @@ class ModernCustomTkinterApp:
         self.font_scale_var = ctk.StringVar(value="100%")
         self.font_scale = 1.0
 
+        # ตัวแปรระบบธีม Microsoft Fluent 2 Adaptive (System, Light, Dark)
+        self.theme_mode = "system"
+        self.theme_mode_var = ctk.StringVar(value="🖥️ ระบบ")
+        self.log_entries = []
+        self.current_log_filter = "all"
+
         # ตัวแปรฟอนต์มาตรฐานสำหรับระบบ Senior-Friendly Dynamic Font Scaler (UI/UX Pro Max)
         self.font_title = ctk.CTkFont(family=self.font_family, size=24, weight="bold")
         self.font_h2 = ctk.CTkFont(family=self.font_family, size=16, weight="bold")
@@ -4672,7 +4806,7 @@ class ModernCustomTkinterApp:
                 
         self.github_repo = DEFAULT_GITHUB_REPO
         self.setup_ui()
-        apply_windows_titlebar_theme(self.root, hex_color="#FFFFFF", text_color="#1D1D1F")
+        apply_windows_titlebar_theme(self.root, self.theme_mode)
         self.load_saved_settings()
 
         # บันทึกการตั้งค่าอัตโนมัติเมื่อปิดโปรแกรม
@@ -4793,41 +4927,42 @@ class ModernCustomTkinterApp:
 
     def setup_ui(self):
         self.root.grid_columnconfigure(0, weight=1)
-        self.root.grid_rowconfigure(0, weight=0)  # Slim Unified macOS Header
-        self.root.grid_rowconfigure(1, weight=1)  # Main macOS Split Studio Container
+        self.root.grid_rowconfigure(0, weight=0)  # Slim Unified Fluent Command Header
+        self.root.grid_rowconfigure(1, weight=1)  # Main Split Studio Container
         self.root.grid_rowconfigure(2, weight=0)  # Slim Footer Bar
         
-        # สีธีม Apple Liquid Glass — Soft Light Premium Edition (macOS Tahoe Palette)
-        self.color_canvas = "#F5F6FA"        # Main Background (Soft Neutral Canvas)
-        self.color_card_bg = "#FFFFFF"       # Solid Working Surface (Crisp Elevated White)
-        self.color_glass_header = "#FFFFFF"  # Light Frosted Glass Header
-        self.color_border = "#D8DCE3"        # Minimal Glass Border
-        self.color_border_subtle = "#E5E7EB" # Very subtle divider
+        # สีธีม Microsoft Fluent 2 Adaptive Dual-Mode
+        self.color_canvas = COLOR_APP_BG
+        self.color_card_bg = COLOR_SURFACE
+        self.color_glass_header = COLOR_SURFACE
+        self.color_subtle_surface = COLOR_SUBTLE_SURFACE
+        self.color_border = COLOR_BORDER
+        self.color_border_subtle = COLOR_BORDER
         
-        self.color_text_primary = "#1D1D1F"  # Primary Text (Apple Dark Slate / Black)
-        self.color_text_muted = "#6E6E73"    # Secondary Text (Apple Muted Gray)
+        self.color_text_primary = COLOR_TEXT_PRIMARY
+        self.color_text_muted = COLOR_TEXT_SECONDARY
         
-        self.color_primary = "#007AFF"       # Apple Blue
-        self.color_primary_hover = "#0062CC" # Darker Apple Blue on hover
-        self.color_accent = "#007AFF"        # Apple Blue
-        self.color_accent_hover = "#0062CC"
+        self.color_primary = COLOR_ACCENT
+        self.color_primary_hover = COLOR_ACCENT_HOVER
+        self.color_accent = COLOR_ACCENT
+        self.color_accent_hover = COLOR_ACCENT_HOVER
         
-        self.color_emerald = "#30A46C"       # Soft Success (Apple Emerald)
-        self.color_emerald_hover = "#288A5B"
-        self.color_warning = "#D99A24"       # Warning Amber
-        self.color_error = "#E5484D"         # Error Red
+        self.color_emerald = COLOR_SUCCESS
+        self.color_emerald_hover = COLOR_SUCCESS_HOVER
+        self.color_warning = COLOR_WARNING
+        self.color_error = COLOR_ERROR
         
-        self.color_console_bg = "#1D1D1F"    # Graphite Console (Not pure black)
-        self.color_console_text = "#E5E5EA"  # Soft Gray Console Text
+        self.color_console_bg = COLOR_CONSOLE_BG
+        self.color_console_text = COLOR_CONSOLE_TEXT
         
         # Backward compatibility aliases
-        self.color_navy = "#FFFFFF"
-        self.color_pineapple = "#30A46C"
-        self.color_coconut = "#30A46C"
-        self.color_text_dark = "#1D1D1F"
+        self.color_navy = COLOR_SURFACE
+        self.color_pineapple = COLOR_SUCCESS
+        self.color_coconut = COLOR_SUCCESS
+        self.color_text_dark = COLOR_TEXT_PRIMARY
 
         # -------------------------------------------------------------
-        # 1. แถบหัวเรื่องสไตล์ macOS Light Frosted Header (คลีนหรู สบายตา)
+        # 1. แถบหัวเรื่องสไตล์ Microsoft Fluent 2 Header (Adaptive Command Bar)
         # -------------------------------------------------------------
         header_frame = ctk.CTkFrame(
             self.root, 
@@ -4868,7 +5003,7 @@ class ModernCustomTkinterApp:
             brand_title_row,
             text=f"v{APP_VERSION}",
             font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
-            fg_color="#EBF5FF",
+            fg_color=("#EFF6FF", "#1E293B"),
             text_color=self.color_primary,
             corner_radius=6,
             height=20,
@@ -4884,13 +5019,13 @@ class ModernCustomTkinterApp:
         )
         lbl_company.pack(anchor="w", pady=(1, 0))
 
-        # 1.2 กึ่งกลาง: macOS Segmented Navigation Pills (Light Minimal)
+        # 1.2 กึ่งกลาง: Fluent 2 Segmented Navigation Pills
         nav_center_box = ctk.CTkFrame(header_frame, fg_color="transparent")
         nav_center_box.grid(row=0, column=1, sticky="nsew", pady=8)
 
         nav_segmented = ctk.CTkFrame(
             nav_center_box,
-            fg_color="#F0F2F6",
+            fg_color=self.color_subtle_surface,
             corner_radius=8,
             border_width=1,
             border_color=self.color_border
@@ -4902,7 +5037,7 @@ class ModernCustomTkinterApp:
             text="📖 คู่มือ",
             font=self.font_sm,
             fg_color="transparent",
-            hover_color="#FFFFFF",
+            hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
             height=30,
             corner_radius=6,
@@ -4915,7 +5050,7 @@ class ModernCustomTkinterApp:
             text="📊 สถิติภาพรวม",
             font=self.font_sm,
             fg_color="transparent",
-            hover_color="#FFFFFF",
+            hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
             height=30,
             corner_radius=6,
@@ -4928,7 +5063,7 @@ class ModernCustomTkinterApp:
             text="⚠️ ตรวจเวลาผิดปกติ",
             font=self.font_sm,
             fg_color="transparent",
-            hover_color="#FFFBEB",
+            hover_color=self.color_card_bg,
             text_color=self.color_warning,
             height=30,
             corner_radius=6,
@@ -4941,7 +5076,7 @@ class ModernCustomTkinterApp:
             text="👤 ตรวจรายคน",
             font=self.font_sm,
             fg_color="transparent",
-            hover_color="#FFFFFF",
+            hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
             height=30,
             corner_radius=6,
@@ -4949,7 +5084,7 @@ class ModernCustomTkinterApp:
         )
         btn_inspector.pack(side="left", padx=2, pady=2)
 
-        # 1.3 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร
+        # 1.3 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
         utility_box = ctk.CTkFrame(header_frame, fg_color="transparent")
         utility_box.grid(row=0, column=2, sticky="e", padx=(0, 16), pady=8)
 
@@ -4963,11 +5098,28 @@ class ModernCustomTkinterApp:
             hover_color=self.color_primary_hover,
             text_color="#ffffff",
             height=32,
-            width=115,
+            width=105,
             corner_radius=8,
             command=self.open_updater
         )
-        self.btn_update.pack(side="left", padx=(0, 8))
+        self.btn_update.pack(side="left", padx=(0, 6))
+
+        # สลับโหมดธีม Microsoft Fluent 2 [🖥️ ระบบ | ☀️ สว่าง | 🌙 มืด]
+        self.seg_theme = ctk.CTkSegmentedButton(
+            utility_box,
+            values=["🖥️ ระบบ", "☀️ สว่าง", "🌙 มืด"],
+            variable=self.theme_mode_var,
+            command=self.on_theme_mode_changed,
+            font=self.font_util,
+            width=190,
+            height=32,
+            corner_radius=8,
+            selected_color=self.color_primary,
+            selected_hover_color=self.color_primary_hover,
+            unselected_color=self.color_subtle_surface,
+            dynamic_resizing=False
+        )
+        self.seg_theme.pack(side="left", padx=(0, 6))
 
         self.seg_font = ctk.CTkSegmentedButton(
             utility_box,
@@ -4975,14 +5127,12 @@ class ModernCustomTkinterApp:
             variable=self.font_scale_var,
             command=self.on_font_scale_changed,
             font=self.font_util,
-            width=220,
+            width=190,
             height=32,
             corner_radius=8,
             selected_color=self.color_primary,
             selected_hover_color=self.color_primary_hover,
-            unselected_color="#F0F2F6",
-            unselected_hover_color="#E2E8F0",
-            text_color=self.color_text_primary,
+            unselected_color=self.color_subtle_surface,
             dynamic_resizing=False
         )
         self.seg_font.pack(side="left")
@@ -4993,6 +5143,7 @@ class ModernCustomTkinterApp:
         add_tooltip(btn_anomaly, "เปิดระบบวิเคราะห์เวลาผิดปกติ (ขาดสแกนขาเดียว / ไม่พบสแกนและไม่ลา)")
         add_tooltip(btn_inspector, "เปิดระบบตรวจสอบประวัติเวลาทำงานและข้อมูลย้อนหลังรายบุคคล")
         add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดจาก GitHub")
+        add_tooltip(self.seg_theme, "สลับโหมดการแสดงผล (ระบบ Windows • สว่าง Light • มืด Dark)")
         add_tooltip(self.seg_font, "ปรับขนาดตัวอักษรทั้งโปรแกรม (100% ปกติ | 115% กลาง | 125% ใหญ่พิเศษเพื่อความสบายตา)")
 
         # -------------------------------------------------------------
@@ -5562,14 +5713,14 @@ class ModernCustomTkinterApp:
             self.step_sublabels[num] = lbl_sub
 
         # -------------------------------------------------------------
-        # DEVELOPER ACTIVITY TERMINAL (Graphite Dark #1D1D1F สไตล์ macOS Console)
+        # DEVELOPER ACTIVITY TERMINAL (Microsoft Fluent Adaptive Console)
         # -------------------------------------------------------------
         self.card_log = ctk.CTkFrame(
             right_stage,
             corner_radius=14,
             fg_color=self.color_console_bg,
             border_width=1,
-            border_color="#333336"
+            border_color=self.color_border
         )
         self.card_log.grid(row=1, column=0, sticky="nsew", pady=(0, 10))
         self.card_log.grid_columnconfigure(0, weight=1)
@@ -5579,20 +5730,38 @@ class ModernCustomTkinterApp:
         log_top_frame.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 6))
         log_top_frame.grid_columnconfigure(1, weight=1)
 
-        # macOS Traffic Lights & Title
+        # Fluent Console Icon & Title
         traffic_box = ctk.CTkFrame(log_top_frame, fg_color="transparent")
         traffic_box.grid(row=0, column=0, sticky="w")
         
-        lbl_dots = ctk.CTkLabel(traffic_box, text="🔴 🟡 🟢", font=ctk.CTkFont(size=10))
-        lbl_dots.pack(side="left", padx=(0, 8))
+        lbl_dots = ctk.CTkLabel(traffic_box, text="⚡", font=ctk.CTkFont(size=12))
+        lbl_dots.pack(side="left", padx=(0, 6))
 
         lbl_log_title = ctk.CTkLabel(
             traffic_box,
             text="DEVELOPER ACTIVITY TERMINAL",
             font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
-            text_color="#8E8E93"
+            text_color=self.color_text_muted
         )
         lbl_log_title.pack(side="left")
+
+        # Fluent Filter Tabs: [ทั้งหมด | ✓ สำเร็จ | ℹ️ ข้อมูล | ⚠️ เตือน/ผิดพลาด]
+        self.seg_log_filter = ctk.CTkSegmentedButton(
+            log_top_frame,
+            values=["ทั้งหมด", "✓ สำเร็จ", "ℹ️ ข้อมูล", "⚠️ เตือน/ผิดพลาด"],
+            command=self.on_log_filter_changed,
+            font=ctk.CTkFont(family=self.font_family, size=11),
+            height=28,
+            width=260,
+            corner_radius=6,
+            selected_color=self.color_primary,
+            selected_hover_color=self.color_primary_hover,
+            unselected_color=("#333A48", "#222731"),
+            text_color="#E5E7EB",
+            dynamic_resizing=False
+        )
+        self.seg_log_filter.set("ทั้งหมด")
+        self.seg_log_filter.grid(row=0, column=1, padx=10)
 
         log_actions_box = ctk.CTkFrame(log_top_frame, fg_color="transparent")
         log_actions_box.grid(row=0, column=2, sticky="e")
@@ -5601,9 +5770,9 @@ class ModernCustomTkinterApp:
             log_actions_box,
             text="📋 คัดลอก",
             font=ctk.CTkFont(family=self.font_family, size=11),
-            fg_color="#2C2C2E",
-            hover_color="#3A3A3C",
-            text_color="#E5E5EA",
+            fg_color=("#333A48", "#222731"),
+            hover_color=("#40495A", "#2D3542"),
+            text_color="#E5E7EB",
             height=28,
             width=65,
             corner_radius=6,
@@ -5615,9 +5784,9 @@ class ModernCustomTkinterApp:
             log_actions_box,
             text="🧹 ล้าง",
             font=ctk.CTkFont(family=self.font_family, size=11),
-            fg_color="#2C2C2E",
-            hover_color="#3A3A3C",
-            text_color="#E5E5EA",
+            fg_color=("#333A48", "#222731"),
+            hover_color=("#40495A", "#2D3542"),
+            text_color="#E5E7EB",
             height=28,
             width=50,
             corner_radius=6,
@@ -5907,14 +6076,23 @@ class ModernCustomTkinterApp:
         card = self.step_cards[step_num]
         lbl_sub = self.step_sublabels[step_num]
 
-        theme = {
-            "completed": ("#F4FBF7", "#B4E3CA", "#30A46C"),
-            "ready": ("#EBF5FF", "#CCE4FF", "#007AFF"),
-            "active": ("#FFFBEB", "#FDE68A", "#D99A24"),
-            "error": ("#FEF2F2", "#FECACA", "#E5484D"),
-            "waiting": ("#F0F2F6", "#E5E7EB", "#8E8E93")
+        is_dark = (ctk.get_appearance_mode().lower() == "dark")
+        theme_light = {
+            "completed": ("#EBFDF5", "#A7F3D0", FLUENT_LIGHT["success"]),
+            "ready": ("#EFF6FF", "#BFDBFE", FLUENT_LIGHT["accent"]),
+            "active": ("#FEFCE8", "#FEF08A", FLUENT_LIGHT["warning"]),
+            "error": ("#FEF2F2", "#FECACA", FLUENT_LIGHT["error"]),
+            "waiting": ("#F3F5F9", "#E2E7EF", FLUENT_LIGHT["secondary_text"])
         }
-        bg, border, text_c = theme.get(status, theme["waiting"])
+        theme_dark = {
+            "completed": ("#153326", "#16865C", FLUENT_DARK["success"]),
+            "ready": ("#1A2B4C", "#2563EB", FLUENT_DARK["accent"]),
+            "active": ("#3D2E14", "#A96808", FLUENT_DARK["warning"]),
+            "error": ("#3B1B1B", "#C93636", FLUENT_DARK["error"]),
+            "waiting": ("#222731", "#384252", FLUENT_DARK["secondary_text"])
+        }
+        t = theme_dark if is_dark else theme_light
+        bg, border, text_c = t.get(status, t["waiting"])
         try:
             card.configure(fg_color=bg, border_color=border)
             lbl_sub.configure(text=sub_text, text_color=text_c)
@@ -5922,7 +6100,7 @@ class ModernCustomTkinterApp:
             pass
 
     # -------------------------------------------------------------
-    # ระบบการบันทึก & โหลดการตั้งค่า (Settings Persistence)
+    # ระบบการบันทึก & โหลดการตั้งค่า (Settings Persistence & Adaptive Theme)
     # -------------------------------------------------------------
 
     def load_saved_settings(self):
@@ -5965,6 +6143,13 @@ class ModernCustomTkinterApp:
             mapping = {"100%": 1.0, "115%": 1.15, "125%": 1.25}
             self._apply_font_scale(mapping.get(scale_val, 1.0))
 
+        # โหลดค่าโหมดธีมที่บันทึกไว้ (Microsoft Fluent Adaptive Theme)
+        theme_val = settings.get("theme_mode", "system")
+        if theme_val in ["system", "light", "dark"]:
+            mapping_disp = {"system": "🖥️ ระบบ", "light": "☀️ สว่าง", "dark": "🌙 มืด"}
+            self.theme_mode_var.set(mapping_disp.get(theme_val, "🖥️ ระบบ"))
+            self.set_theme_mode(theme_val, save=False)
+
         self.github_repo = settings.get("github_repo", DEFAULT_GITHUB_REPO)
         if hasattr(self, "entry_github_repo"):
             self.entry_github_repo.delete(0, 'end')
@@ -5980,15 +6165,62 @@ class ModernCustomTkinterApp:
                 repo_val = val
                 self.github_repo = repo_val
         data = {
-            "main_file": self.txt_main.get().strip(),
-            "appr_file": self.txt_appr.get().strip(),
-            "att_file": self.txt_att.get().strip(),
-            "save_mode": self.save_mode_var.get(),
+            "main_file": self.txt_main.get().strip() if hasattr(self, 'txt_main') else "",
+            "appr_file": self.txt_appr.get().strip() if hasattr(self, 'txt_appr') else "",
+            "att_file": self.txt_att.get().strip() if hasattr(self, 'txt_att') else "",
+            "save_mode": self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "new_file",
             "github_repo": repo_val,
             "col_config": self.get_column_config(),
-            "font_scale": self.font_scale_var.get()
+            "font_scale": self.font_scale_var.get() if hasattr(self, 'font_scale_var') else "100%",
+            "theme_mode": getattr(self, "theme_mode", "system")
         }
         save_app_settings(data)
+
+    def on_theme_mode_changed(self, val):
+        """จัดการเมื่อผู้ใช้เปลี่ยนโหมดธีม [🖥️ ระบบ | ☀️ สว่าง | 🌙 มืด]"""
+        mapping = {"🖥️ ระบบ": "system", "☀️ สว่าง": "light", "🌙 มืด": "dark"}
+        mode = mapping.get(val, "system")
+        self.set_theme_mode(mode, save=True)
+        self.show_toast(f"สลับโหมดการแสดงผลเป็น: {val}", "info")
+
+    def set_theme_mode(self, mode, save=True):
+        """เปลี่ยนโหมดการแสดงผลของโปรแกรม และอัปเดต Native Title Bar ของ Windows 11"""
+        self.theme_mode = mode
+        if mode == "system":
+            ctk.set_appearance_mode("System")
+        elif mode == "dark":
+            ctk.set_appearance_mode("Dark")
+        else:
+            ctk.set_appearance_mode("Light")
+
+        apply_windows_titlebar_theme(self.root, mode)
+        self._refresh_theme_ui()
+        if save:
+            self.save_current_settings()
+
+    def _refresh_theme_ui(self):
+        """รีเฟรชการแสดงผลของ Terminal Textbox และ Stepper หลังสลับธีม"""
+        try:
+            is_dark = (ctk.get_appearance_mode().lower() == "dark")
+            tb = self.txt_log._textbox
+            success_col = FLUENT_DARK["success"] if is_dark else FLUENT_LIGHT["success"]
+            warn_col = FLUENT_DARK["warning"] if is_dark else FLUENT_LIGHT["warning"]
+            error_col = FLUENT_DARK["error"] if is_dark else FLUENT_LIGHT["error"]
+            info_col = FLUENT_DARK["accent"] if is_dark else FLUENT_LIGHT["accent"]
+            norm_col = FLUENT_DARK["console_text"] if is_dark else FLUENT_LIGHT["console_text"]
+
+            tb.tag_configure("tag_success", foreground=success_col, font=(self.font_family, 12, "bold"))
+            tb.tag_configure("tag_skip", foreground=warn_col, font=(self.font_family, 12, "bold"))
+            tb.tag_configure("tag_warn", foreground=error_col, font=(self.font_family, 12, "bold"))
+            tb.tag_configure("tag_info", foreground=info_col, font=(self.font_family, 12, "bold"))
+            tb.tag_configure("tag_normal", foreground=norm_col, font=(self.font_family, 12))
+        except Exception:
+            pass
+
+        try:
+            self.update_workflow_stepper()
+        except Exception:
+            pass
 
     def on_close_app(self):
         """บันทึกการตั้งค่าทั้งหมดก่อนปิดหน้าต่างโปรแกรม"""
@@ -6314,17 +6546,66 @@ class ModernCustomTkinterApp:
         elif any(w in msg_str for w in ["โหลด", "เลือกไฟล์", "บันทึก", "คำแนะนำ", "ลากและวาง", "ระบุไฟล์"]):
             tag = "tag_info"
 
+        if not hasattr(self, 'log_entries'):
+            self.log_entries = []
+        self.log_entries.append((msg_str, tag))
+
+        cur_filter = getattr(self, 'current_log_filter', 'all')
+        should_display = True
+        if cur_filter == "success" and tag != "tag_success":
+            should_display = False
+        elif cur_filter == "warn" and tag not in ["tag_warn", "tag_skip"]:
+            should_display = False
+        elif cur_filter == "info" and tag != "tag_info":
+            should_display = False
+
+        if should_display:
+            try:
+                tb = self.txt_log._textbox
+                tb.insert("end", msg_str + "\n", tag)
+                tb.see("end")
+            except Exception:
+                self.txt_log.insert("end", msg_str + "\n")
+                self.txt_log.see("end")
+
+    def on_log_filter_changed(self, filter_name):
+        mapping = {
+            "ทั้งหมด": "all",
+            "✓ สำเร็จ": "success",
+            "ℹ️ ข้อมูล": "info",
+            "⚠️ เตือน/ผิดพลาด": "warn"
+        }
+        self.current_log_filter = mapping.get(filter_name, "all")
+        self._render_filtered_logs()
+
+    def _render_filtered_logs(self):
         try:
+            self.txt_log.delete("1.0", "end")
             tb = self.txt_log._textbox
-            tb.insert("end", msg_str + "\n", tag)
+            cur = getattr(self, 'current_log_filter', 'all')
+            count = 0
+            for msg_str, tag in getattr(self, 'log_entries', []):
+                show = True
+                if cur == "success" and tag != "tag_success":
+                    show = False
+                elif cur == "warn" and tag not in ["tag_warn", "tag_skip"]:
+                    show = False
+                elif cur == "info" and tag != "tag_info":
+                    show = False
+
+                if show:
+                    tb.insert("end", msg_str + "\n", tag)
+                    count += 1
+            if count == 0 and cur != "all":
+                tb.insert("end", f"○ ไม่พบข้อความในหมวดหมู่นี้ ({cur})\n", "tag_normal")
             tb.see("end")
         except Exception:
-            self.txt_log.insert("end", msg_str + "\n")
-            self.txt_log.see("end")
+            pass
 
     def clear_log(self):
+        self.log_entries = []
         self.txt_log.delete("1.0", "end")
-        self.log("🟢 Developer Console พร้อมทำงาน — ระบบ Universal Edition 2026 พร้อมสำหรับการประมวลผล")
+        self.log("🟢 Developer Console พร้อมทำงาน — ระบบ Microsoft Fluent 2 Adaptive พร้อมสำหรับการประมวลผล")
         self.log("ℹ️ คำแนะนำ: สามารถกด 'ตรวจสอบรายการแก้ไข' ก่อนบันทึกจริงเพื่อตรวจสอบความถูกต้องได้เสมอ")
 
     def browse_main(self):

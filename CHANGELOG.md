@@ -9,36 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.2.8] - 2026-11-05 (Universal Edition — Apple Liquid Glass Soft Light)
+## [1.2.8] - 2026-11-05 (Universal Edition — Microsoft Fluent Premium Adaptive Redesign)
 
 ### Added
-- **Apple Liquid Glass Hybrid Design Language:**
-  - Soft neutral light canvas (`#F5F6FA`) replacing harsh dark navy/pure black surfaces.
-  - Light Frosted Glass Header (`#FFFFFF` + Subdivider `#E5E7EB`) with high-contrast typography and borderless Christiani & Nielsen logo.
-  - Floating Elevated Content Cards (`#FFFFFF`) with 1px hairline border (`#D8DCE3`).
-  - Graphite Developer Activity Console (`#1D1D1F`) with soft gray text (`#E5E5EA`) and semantic log status tags (`[SUCCESS]`, `[INFO]`, `[WARN]`, `[ERROR]`).
-  - Windows 11 Light DWM Titlebar synchronization (`#FFFFFF`).
-- **Resilient File Hub 3-Column Grid:**
-  - Column 0: Fixed status badge.
-  - Column 1: Filename with Smart Middle Ellipsis truncation (`format_display_filename`).
-  - Column 2: Pinned action buttons ("เปลี่ยน...", "ล้าง") strictly docked to the right (`sticky="e"`), permanently resolving the button clipping / disappearing bug.
-- **Developer & Support Branding:**
-  - Explicitly added developer contact information: **063-960-4230 (คุณวีรวัช ธำรงดุลภาค / WERAWAT THAMRONGDULLAPARK)** across footer, terminal startup banner, and user manual dialog.
-- **Project Engineering Intelligence System:**
-  - Created `AGENTS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `REGRESSION_TESTS.md`, and `CHANGELOG.md`.
-  - Installed 6 dedicated workspace skills: `apple-liquid-glass-desktop-ui`, `tkinter-desktop-engineering`, `legacy-python-safe-refactor`, `excel-regression-testing`, `windows-pyinstaller-release`, and `desktop-visual-qa`.
-
-### Changed
-- **Typography & Font Scaling Resilience:**
-  - Enforced Thai font fallback: `Noto Sans Thai` > `IBM Plex Sans Thai` > `Tahoma` > `Segoe UI`.
-  - Expanded font scaling segmented control width to 220px to prevent digit truncation (`.00%` -> `100%`).
-  - Compacted column configuration toggle button text (`⚙️ [+] กำหนดตำแหน่งคอลัมน์ (A–Q, แถว 2)`) to avoid overflow at 125% zoom.
-  - Modernized `ModernToolTip` to Graphite `#1D1D1F` with `#3A3A3C` hairline border and `#F5F6FA` text.
+- **Microsoft Fluent 2 Adaptive Design System:**
+  - Full dual-theme engine supporting **🖥️ System (Auto-detect via `darkdetect`)**, **☀️ Light Mode**, and **🌙 Dark Mode**.
+  - Centralized design tokens:
+    - Light: Background `#F3F5F9`, Surface `#FFFFFF`, Subtle Surface `#E8EDF5`, Primary Text `#1D2939`, Accent `#2563EB`, Success `#16865C`.
+    - Dark: Background `#171A21`, Surface `#222731`, Subtle Surface `#2D3542`, Primary Text `#F1F5F9`, Accent `#3B82F6`, Success `#34D399`.
+  - Windows 11 Native DWM Titlebar auto-synchronization for both Light and Dark modes (`DwmSetWindowAttribute`).
+  - Persistent theme preference saved in `settings.json`.
+- **Embedded Dynamic Font Engine:**
+  - Bundled premium fonts in `assets/fonts/`: **`Prompt` (Cadson Demak modern loopless Thai)**, **`SF Pro Display`**, and **`IBM Plex Sans Thai`**.
+  - Dynamically registers fonts into Windows memory via Windows GDI `AddFontResourceExW(FR_PRIVATE)` without requiring admin rights or installation.
+- **Enhanced Developer Activity Console:**
+  - Segmented category filter tabs: `ทั้งหมด`, `✓ สำเร็จ`, `ℹ️ ข้อมูล`, `⚠️ เตือน/ผิดพลาด`.
+  - Copy to clipboard (`📋 คัดลอก`) and clear log (`🧹 ล้าง`).
+  - Timestamped entries with monospace alignment.
+- **3-Column Grid Smart File Cards:**
+  - Fixed status badge (Col 0), Smart Middle Ellipsis filename with full-path tooltip (Col 1), and pinned action buttons ("เปลี่ยน...", "ล้าง") docked strictly to the right (`sticky="e"`).
+- **Verified Zero-Dependency Build:**
+  - PyInstaller build bundling fonts and Microsoft Visual C++ Runtime & UCRT DLLs into standalone `LeaveAutomation.exe` (~130 MB).
 
 ### Fixed
-- **Missing Action Button Bug:** Action buttons ("เปลี่ยน...", "ล้าง") clipping or disappearing on long filenames or window resize.
-- **Holiday/Sunday 15:00 Shift Checkout:** Automatic 15:00 checkout for afternoon scans (12:00–16:00) on Sunday or days marked "น", preventing unfair 4-hour deductions.
-- **Missing DLL Error on Client PCs:** Bundled complete set of Microsoft Visual C++ Runtime and UCRT DLLs into PyInstaller build.
+- Replaced legacy `Tahoma` font across all windows and modal dialogs with modern `Prompt` / `SF Pro Display`.
+- Replaced hardcoded `#0f172a` headers in all 6 modal dialogs with adaptive Fluent surface tokens.
+- Fixed button clipping and disappearing issues on file cards when filenames wrap or window resizes.
+- Auto-Fix holiday/Sunday 15:00 checkout logic for afternoon scans.
 
 ---
 

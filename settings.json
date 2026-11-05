@@ -14,5 +14,6 @@
     "leave_code_col": "Q",
     "start_row": "2"
   },
-  "font_scale": "100%"
+  "font_scale": "100%",
+  "theme_mode": "dark"
 }

@@ -1,51 +1,50 @@
 # Release Notes: CNT STAFF TIME AUTOMATION
 
-## เวอร์ชัน 1.2.8 (Universal Edition — Apple Liquid Glass Soft Light Premium Edition)
+## เวอร์ชัน 1.2.8 (Universal Edition — Microsoft Fluent Premium Adaptive Redesign)
 **วันที่ปล่อยอัปเดต:** 5 พฤศจิกายน 2026  
 **ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip`  
 **GitHub Repository:** `OHM282/LeaveAutomation-CNT`  
-**สถานะการทดสอบ:** ผ่านการทดสอบระดับระบบ (Regression Test) 100% ครบทุกโมดูล
+**ผู้พัฒนาหลัก:** คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | ติดต่อแจ้งปัญหา: 063-960-4230  
+**สถานะการทดสอบ:** ผ่านการทดสอบระดับระบบ (Regression Test) 100% ครบทุกโมดูล (14/14 Suites)
 
 ---
 
-### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.2.8 (Soft Light Visual Correction)
+### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.2.8 (Microsoft Fluent 2 Redesign)
 
-#### 1. ยกระดับ Visual Language เป็น Apple Liquid Glass Soft Light
-- **Soft Neutral Canvas (`#F5F6FA`):** เปลี่ยนพื้นหลังจากมืดทึบเป็นโทนสว่างนุ่มนวล สบายตา ไม่อึดอัด
-- **Light Frosted Header (`#FFFFFF` + Subdivider `#E5E7EB`):** แถบหัวเรื่องสไตล์ macOS Light Frosted Glass พร้อมฟอนต์เข้ม คอนทราสต์ชัดเจน และโลโก้ CN ไร้กรอบการ์ดขาว
-- **Elevated Floating White Cards (`#FFFFFF` + Border `#D8DCE3`):** การ์ดพื้นขาวลอยตัวพร้อมขอบบางโปร่งแสง ให้มิติและความลึก ไม่แบนเรียบและไร้ขอบสีฟ้าเข้มหนาเตอะ
-- **Graphite Developer Console (`#1D1D1F`):** คอนโซลสไตล์ macOS Developer Terminal พื้นกราไฟต์เข้มระดับพรีเมียม (ไม่ใช่ดำสนิท `#000000`) ข้อความสีเทานุ่มนวล (`#E5E5EA`) พร้อมระบบจำแนกสีสถานะ (Success `#30A46C`, Warning `#D99A24`, Error `#E5484D`, Info `#007AFF`)
-- **Minimal Segmented Stepper:** ลำดับขั้นตอน 6 ขั้นตอน สไตล์ Segmented Glass พร้อมสีสถานะชัดเจน (เขียว Soft Emerald เมื่อเสร็จ, ฟ้า Apple Blue เมื่อพร้อม, ส้ม Amber เมื่อกำลังทำ, แดง Soft Red เมื่อขัดข้อง)
-- **Windows 11 Native DWM Light Titlebar:** ซิงค์ไตเติลบาร์ของ Windows 11 ให้เป็นสีขาวนวล `#FFFFFF` เข้ากับตัวโปรแกรม 100% ตัดแถบสีแดงหรือสีที่แปลกแยกออกอย่างสิ้นเชิง
+#### 1. ยกระดับ Visual Language เป็น Microsoft Fluent 2 Adaptive (Windows 11 Mica / Acrylic Inspired)
+- **ระบบธีมปรับตัวอัจฉริยะ 3 โหมด (Adaptive Theme Engine):**
+  - **🖥️ ระบบ (System Default):** ซิงค์ตามธีม Windows 11 อัตโนมัติ (ตรวจจับผ่าน `darkdetect`)
+  - **☀️ สว่าง (Fluent Light Mode):** พื้นหลัง `#F3F5F9`, การ์ดลอยตัว `#FFFFFF`, เส้นขอบ Fluent `#E2E7EF`, สีฟ้า Accent `#2563EB`, ตัวหนังสือคมชัด `#1D2939`
+  - **🌙 มืด (Fluent Dark Mode):** พื้นหลัง `#171A21`, การ์ดมืดสุขุม `#222731`, พื้นผิวรอง `#2D3542`, เส้นขอบ `#384252`, สีฟ้า Accent `#3B82F6`, ตัวหนังสืออ่านสบายตา `#F1F5F9`
+  - **การจดจำถาวร:** บันทึกสถานะธีมลงใน `settings.json` และกู้คืนธีมเดิมทันทีเมื่อเปิดโปรแกรมใหม่
+- **Native Windows 11 Titlebar DWM Auto-Sync:**
+  - สลับไตเติลบาร์ของ Windows 11 ให้เป็นโหมดมืดหรือสว่างตามธีมที่เลือกอย่างสมบูรณ์แบบ ผ่าน Windows DWM API (`DwmSetWindowAttribute`)
 
-#### 2. แก้ไข Bug, Layout Overflow & Typography Hierarchy
-- **แก้ปัญหาปุ่มล้างหาย 100% (Pin Action Buttons with Grid):** ปรับโครงสร้างชิปแสดงไฟล์เป็นระบบ Grid 3 คอลัมน์ โดยล็อคปุ่ม "เปลี่ยน..." และ "ล้าง" ไว้ฝั่งขวาสุดเสมอ (`sticky="e"`) ไม่ว่าชื่อไฟล์จะยาวแค่ไหน ปุ่มจะไม่ถูกดันหลุดขอบจออีกต่อไป
-- **ระบบตัดทอนชื่อไฟล์อัจฉริยะ (Smart Middle Ellipsis):** ตัดทอนชื่อไฟล์ที่ยาวเกินกรอบแบบ Middle Ellipsis (เช่น `6-311026_...dated_2.xlsx`) พร้อมระบบคำนวณตามสเกลฟอนต์ (100%, 115%, 125%) และแสดงชื่อเต็มพร้อม Path เมื่อนำเมาส์ไปชี้ (Tooltip)
-- **แก้ปัญหาข้อความล้นกรอบเมื่อซูมตัวอักษร:** ปรับปุ่มตั้งค่าคอลัมน์ให้กระชับ `⚙️ [+] กำหนดตำแหน่งคอลัมน์ (A–Q, แถว 2)` ไม่ล้นกรอบเมื่อซูม 125% พร้อมขยายความกว้างแผงควบคุมซ้ายเป็น 465px
-- **แก้ปัญหาปุ่มสเกลตัวอักษรโดนตัดขอบ (`.00%` -> `100%`):** ขยายความกว้าง Segmented Button เป็น 220px และปรับ `dynamic_resizing=False` ป้องกันระบบ DPI Scaling บน Windows ตัดตัวเลขตัวหน้าทิ้ง พร้อมระบบ Active Pill Highlight สีขาวคมชัด
-- **เพิ่มเบอร์โทรศัพท์ติดต่อแจ้งปัญหา:** ระบุเบอร์ติดต่อ **063-960-4230 (คุณวีรวัช)** อย่างชัดเจนที่แถบ Footer ด้านล่าง, คอนโซลระบบ, และหน้าต่างคู่มือการใช้งาน (Manual)
-- **ปุ่ม Action Buttons มิติ Apple:** ปุ่ม "Pre-Check Preview" สไตล์ Glass Secondary และปุ่ม "▶ เริ่มประมวลผลทันที" ในสี Soft Emerald (`#30A46C`) พร้อมสถานะ Loading และระบบป้องกันการกดซ้ำระหว่างประมวลผล
-- **Smart File Hub Drop Zone:** แสดงสถานะไฟล์ ชื่อไฟล์ ขนาดไฟล์ (KB/MB) และปุ่ม Browse / Change แยกออกจากพื้นที่ข้อมูลอย่างชัดเจน
+#### 2. ฝังชุดฟอนต์พรีเมียมในตัว (Embedded Dynamic Font Engine)
+- **แก้ปัญหาฟอนต์เก่ากระด้าง (Tahoma):** ฝังชุดฟอนต์โมเดิร์นมาตรฐานสากลเข้าตัวโปรแกรมโดยตรง ได้แก่ **`Prompt` (โดย คัดสรร ดีมาก / Cadson Demak — สไตล์ไทยไร้หัวแบบเดียวกับ Apple/Windows 11)**, **`SF Pro Display`**, และ **`IBM Plex Sans Thai`**
+- **เทคโนโลยี Windows GDI Private Resource:** เรียกใช้ `AddFontResourceExW` โหลดฟอนต์เข้าหน่วยความจำประจำ Session ทันที **ไม่ต้องติดตั้งฟอนต์ลงใน Windows และไม่ต้องใช้สิทธิ์ Admin** ทุกเครื่องเปิดมาจะเห็นตัวหนังสือคมกริบ สวยงามระดับแอปพลิเคชันเชิงพาณิชย์มืออาชีพ
 
-#### 3. ปรับปรุง Logic คำนวณเวลาและการลา (Core Engine 100% Preserved)
-- **Auto-Fix เวลาเลิกงานวันหยุด/วันอาทิตย์ (15:00 น.):** แก้ปัญหากรณีพนักงานสแกนออกรอบบ่ายช่วง 12:00–16:00 น. ในวันที่มีเครื่องหมาย "น" หรือวันอาทิตย์ ระบบจะลงเวลา Check-Out ให้อัตโนมัติ ป้องกันไม่ให้ขึ้นข้อความ "ไม่ได้แสกน" และไม่ถูกหักเวลา 4 ชั่วโมงโดยไม่จำเป็น
-- **Universal Column Detection:** ตรวจจับคอลัมน์อัตโนมัติรองรับแบบฟอร์มสแกนเวลาทั้งแบบเดิมและแบบใหม่ รวมถึงรองรับรูปแบบปี พ.ศ. และ ค.ศ.
-- **ระบบตรวจสอบความผิดปกติ (Pre-Check 100% Preview):** จำลองผลการอ่านชีทและจับคู่พนักงานก่อนบันทึกจริง ป้องกันข้อมูลตกหล่น
+#### 3. ปรับปรุง Developer Activity Console & Toolbar
+- **แท็บคัดกรองสถานะข้อความ (Status Filters):** กรองดูเฉพาะ `ทั้งหมด`, `✓ สำเร็จ`, `ℹ️ ข้อมูล`, หรือ `⚠️ เตือน/ผิดพลาด` ได้ทันที
+- **ปุ่มอำนวยความสะดวก:** ปุ่มคัดลอก Log ทั้งหมดลง Clipboard และปุ่มล้างหน้าจอ
+- **Monospace Font:** ตัวอักษรแสดงผลเรียงตรงบรรทัด อ่านง่าย พร้อม Timestamp ทุกแถว
 
-#### 4. เสถียรภาพและการติดตั้ง (Zero-Dependency Standalone)
-- **ฝังชุด Microsoft Visual C++ Runtime & UCRT DLLs ครบถ้วน:** ปิดโอกาสเกิดข้อผิดพลาด `Failed to load Python DLL python314.dll / LoadLibrary: The specified module could not be found` เมื่อเปิดบนเครื่องลูกข่ายที่ไม่มี Python หรือ VC++ Redistributable
-- **ปิดระบบบีบอัด UPX:** แก้ปัญหา Antivirus บน Windows แจ้งเตือน False Positive และเพิ่มความเร็วในการเปิดโปรแกรม (Startup Time)
+#### 4. ป้องกัน Layout Overflow & ปุ่มล้างหาย 100%
+- **3-Column Grid File Chips:** ล็อคปุ่ม "เปลี่ยน..." และ "ล้าง" ติดขอบขวาเสมอ (`sticky="e"`) ไม่ว่าชื่อไฟล์จะยาวเพียงใด
+- **Smart Middle Ellipsis:** ตัดทอนชื่อไฟล์ยาวให้อยู่ในกรอบ พร้อมแสดง Tooltip ชื่อเต็มและโฟลเดอร์เมื่อนำเมาส์ไปชี้
+
+#### 5. ตรรกะคำนวณและประมวลผล 100% ปลอดภัย (Zero Regression)
+- กฎปัดเศษเวลา 30 นาที, เวลาออกวันอาทิตย์/วันหยุด 15:00 น., และการจับคู่วันลา CNTIWEB ผ่านชุดทดสอบ [test_rules.py](file:///C:/Users/ohm_2/.gemini/antigravity/scratch/leave_automation/test_rules.py) ครบ 100%
 
 ---
 
 ### 📦 ไฟล์สำหรับติดตั้งและอัปเดต
-| ไฟล์ | รายละเอียด | ขนาด |
-| :--- | :--- | :--- |
-| **`LeaveAutomation.exe`** | ไฟล์โปรแกรมหลักสำหรับเปิดใช้งานบน Windows (Standalone) | ~127 MB |
-| **`LeaveAutomation.zip`** | ไฟล์บีบอัดสำหรับดาวน์โหลดหรือส่งต่อผ่านระบบเครือข่าย/อีเมล | ~125 MB |
+| ไฟล์ | รายละเอียด | ขนาด | ตำแหน่งเผยแพร่ |
+| :--- | :--- | :--- | :--- |
+| **`LeaveAutomation.exe`** | ไฟล์โปรแกรมหลักสำหรับเปิดใช้งานบน Windows (Standalone) | ~130 MB | `D:\WRT\Downloads\CHROME\LeaveAutomation.exe` |
+| **`LeaveAutomation.zip`** | ไฟล์บีบอัดสำหรับดาวน์โหลดหรือส่งต่อผ่านระบบเครือข่าย/อีเมล | ~129 MB | `D:\WRT\Downloads\CHROME\LeaveAutomation.zip` |
 
 ---
 
-### 🛠️ วิธีการอัปเดต
-1. **ผ่านโปรแกรม:** เปิดโปรแกรมเดิม แล้วคลิกปุ่ม **"อัปเดต v1.2.8"** ที่มุมขวาบน ระบบจะดาวน์โหลดและติดตั้งให้อัตโนมัติ
-2. **แบบ Manual:** ก๊อปปี้ไฟล์ `LeaveAutomation.exe` หรือแตกไฟล์จาก `LeaveAutomation.zip` ไปวางทับโฟลเดอร์เดิม แล้วดับเบิลคลิกใช้งานได้ทันที
+### 🛠️ วิธีการเปิดใช้งาน
+ดับเบิลคลิกเปิดไฟล์ `LeaveAutomation.exe` ใช้งานได้ทันทีบน Windows 10 และ Windows 11 โดยไม่ต้องติดตั้ง Python หรือโปรแกรมเสริมใดๆ ทั้งสิ้น
