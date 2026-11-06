@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-11-06 (Batch Fingerprint Importer & Direct Ingestion)
+
+### Added
+- **Batch Fingerprint Time Importer (ระบบนำเข้าเวลาสแกนลายนิ้วมือหลายไฟล์พร้อมกัน):**
+  - รองรับการนำเข้าไฟล์จากเครื่องสแกนนิ้ว (.csv, .xlsx, .xls, .txt) โดยสามารถเลือกพร้อมกันได้หลายไฟล์ (Multi-File Selection) เช่น งวด 7 วันเลือก 7 ไฟล์ได้ทันที
+  - ดึงข้อมูลเวลาสแกนดิบ (Time) กรอกลงในช่อง E (scan_col) ของชีทรายวันที่ตรงกัน (ตรงวัน) และแถวพนักงานที่ตรงกัน (ตรงเลข AC-No / ชื่อ) อัตโนมัติ
+  - รองรับการบันทึกทับไฟล์เดิมทันที (Direct Overwrite) โดยไม่สร้างไฟล์สำรอง เพื่อความสะดวกในการนำไฟล์ไปประมวลผลต่อ
+- **Bento Grid Fingerprint Dialog (สถาปัตยกรรม Bento Grid):**
+  - ออกแบบหน้าต่างนำเข้าตามแนวคิด Bento Grid: แสดงการ์ดไฟล์เป้าหมาย, การ์ด Drag & Drop หลายไฟล์, แถบ Bento KPI Cards 4 ช่อง (จำนวนไฟล์, จำนวนวัน, พนักงาน, เวลาสแกน), และตารางพรีวิวการจับคู่รายวัน
+  - ตัวหนังสือขนาดใหญ่ระดับ Senior-Friendly (หัวเรื่อง 28px Bold, ตัวเลข KPI 36px Bold, เนื้อหา 18px)
+- **Header Command Bar Integration:**
+  - เพิ่มปุ่มนำทาง `📥 สแกนนิ้ว` ใน Command Bar ด้านบน จัดระยะห่างและกำหนดความกว้างเฉพาะเพื่อป้องกันการล้นกรอบและไม่ทับซ้อนกับปุ่มอื่นในทุกขนาดหน้าจอ
+
+---
+
 ## [1.2.9] - 2026-11-05 (Universal Edition — Senior-Friendly Typography & Anti-Clipping Architecture)
 
 ### Added

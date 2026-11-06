@@ -25,6 +25,7 @@ import io
 import re
 import json
 import math
+import csv
 import zipfile
 import shutil
 import subprocess
@@ -59,7 +60,7 @@ from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.2.9"
+APP_VERSION = "1.3.0"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 
 # -------------------------------------------------------------
@@ -2328,6 +2329,363 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
 
 
 # -------------------------------------------------------------
+# ฟังก์ชันระบบนำเข้าเวลาสแกนลายนิ้วมือดิบอัตโนมัติ (Batch Fingerprint Import Engine)
+# รองรับไฟล์ .csv, .txt, .xlsx, .xls นำเข้าได้พร้อมกันหลายไฟล์ และกรอกทับไฟล์เดิมทันที
+# -------------------------------------------------------------
+
+def parse_date_to_date_obj(val):
+    """
+    แปลงค่าวันที่เป็น datetime.date รองรับทุกรูปแบบ:
+    - DD/MM/YYYY, DD.MM.YYYY, DD-MM-YYYY (ทั้งปี พ.ศ. และ ค.ศ.)
+    - YYYY-MM-DD (ISO format)
+    - datetime, pd.Timestamp, date
+    """
+    if val is None or str(val) == 'nan':
+        return None
+    if isinstance(val, date) and not isinstance(val, datetime):
+        return val
+    if isinstance(val, (datetime, pd.Timestamp)):
+        return val.date()
+    val_str = str(val).strip()
+    if not val_str or val_str.lower() in ('none', 'nan', '-'):
+        return None
+
+    # 1. รูปแบบ ISO: YYYY-MM-DD
+    m_iso = re.match(r'^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})', val_str)
+    if m_iso:
+        y_raw = int(m_iso.group(1))
+        y = convert_year_to_ce(y_raw)
+        mo = int(m_iso.group(2))
+        d = int(m_iso.group(3))
+        try:
+            return date(y, mo, d)
+        except ValueError:
+            pass
+
+    # 2. รูปแบบมาตรฐาน: DD/MM/YYYY หรือ DD.MM.YYYY หรือ DD-MM-YYYY
+    m_dmy = re.match(r'^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})', val_str)
+    if m_dmy:
+        d = int(m_dmy.group(1))
+        mo = int(m_dmy.group(2))
+        y_raw = int(m_dmy.group(3))
+        y = convert_year_to_ce(y_raw)
+        try:
+            return date(y, mo, d)
+        except ValueError:
+            pass
+
+    return None
+
+
+def normalize_emp_id(val):
+    """ทำความสะอาดรหัสพนักงานให้เปรียบเทียบตรงกัน 100% (เช่น ตัด .0 หรือช่องว่างส่วนเกิน)"""
+    if val is None:
+        return ""
+    val_str = str(val).strip()
+    if not val_str or val_str.lower() in ('none', 'nan', '-'):
+        return ""
+    if val_str.endswith('.0'):
+        val_str = val_str[:-2]
+    return val_str
+
+
+def read_fingerprint_file(filepath):
+    """
+    อ่านไฟล์สแกนนิ้ว (.csv, .txt, .xlsx, .xls)
+    คืนค่า list of dict: [{'ac_no': '...', 'name': '...', 'dept': '...', 'date': date_obj, 'time': '...', 'source_file': '...'}]
+    """
+    if not os.path.exists(filepath):
+        return []
+
+    ext = os.path.splitext(filepath)[1].lower()
+    records = []
+    fname = os.path.basename(filepath)
+
+    if ext in ('.xlsx', '.xls'):
+        try:
+            df = read_excel_safely(filepath)
+            # Find header row
+            header_row_idx = None
+            cols_lower = {}
+            for r_idx in range(min(5, len(df))):
+                row_vals = [str(x).strip().lower() for x in df.iloc[r_idx]]
+                if any(k in v for v in row_vals for k in ['ac-no', 'ac_no', 'ac no', 'รหัส', 'name', 'ชื่อ', 'date', 'วันที่']):
+                    header_row_idx = r_idx
+                    df.columns = df.iloc[r_idx]
+                    df = df.iloc[r_idx + 1:].reset_index(drop=True)
+                    cols_lower = {str(c).strip().lower(): c for c in df.columns}
+                    break
+
+            if not cols_lower:
+                cols_lower = {str(c).strip().lower(): c for c in df.columns}
+
+            ac_key = next((cols_lower[c] for c in cols_lower if any(k in c for k in ['ac-no', 'ac_no', 'ac no', 'รหัส', 'id', 'no'])), None)
+            name_key = next((cols_lower[c] for c in cols_lower if any(k in c for k in ['name', 'ชื่อ'])), None)
+            dept_key = next((cols_lower[c] for c in cols_lower if any(k in c for k in ['dept', 'department', 'แผนก'])), None)
+            date_key = next((cols_lower[c] for c in cols_lower if any(k in c for k in ['date', 'วันที่'])), None)
+            time_key = next((cols_lower[c] for c in cols_lower if any(k in c for k in ['time', 'scan', 'เวลา'])), None)
+
+            for _, row in df.iterrows():
+                ac_val = normalize_emp_id(row[ac_key]) if ac_key else ""
+                name_val = str(row[name_key]).strip() if name_key and pd.notna(row[name_key]) else ""
+                dept_val = str(row[dept_key]).strip() if dept_key and pd.notna(row[dept_key]) else ""
+                d_obj = parse_date_to_date_obj(row[date_key]) if date_key else None
+                time_val = str(row[time_key]).strip() if time_key and pd.notna(row[time_key]) else ""
+                if time_val.lower() in ('nan', 'none', '-'):
+                    time_val = ""
+
+                if ac_val or name_val:
+                    records.append({
+                        'ac_no': ac_val,
+                        'name': name_val,
+                        'dept': dept_val,
+                        'date': d_obj,
+                        'time': time_val,
+                        'source_file': fname
+                    })
+            return records
+        except Exception:
+            return []
+
+    # CSV / TXT File Handling
+    raw_bytes = None
+    try:
+        with open(filepath, 'rb') as f:
+            raw_bytes = f.read()
+    except Exception:
+        return []
+
+    text = None
+    for enc in ['utf-8-sig', 'utf-8', 'cp874', 'tis-620', 'latin1']:
+        try:
+            text = raw_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+
+    if not text:
+        return []
+
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return []
+
+    delim = ','
+    if '\t' in lines[0]:
+        delim = '\t'
+    elif ';' in lines[0]:
+        delim = ';'
+
+    reader = csv.reader(io.StringIO(text), delimiter=delim)
+    header_indices = {}
+    header_found = False
+
+    for row in reader:
+        if not row or not any(row):
+            continue
+        row_cleaned = [str(c).strip() for c in row]
+        row_lower = [c.lower() for c in row_cleaned]
+
+        if not header_found:
+            has_ac = any(k in c for c in row_lower for k in ['ac-no', 'ac_no', 'ac no', 'รหัส', 'id', 'no'])
+            has_name = any(k in c for c in row_lower for k in ['name', 'ชื่อ'])
+            has_date = any(k in c for c in row_lower for k in ['date', 'วันที่'])
+            has_time = any(k in c for c in row_lower for k in ['time', 'scan', 'เวลา'])
+
+            if (has_ac or has_name) and (has_date or has_time):
+                for idx, col_name in enumerate(row_lower):
+                    if any(k in col_name for k in ['ac-no', 'ac_no', 'ac no', 'รหัส', 'id', 'no']) and 'ac' not in header_indices:
+                        header_indices['ac'] = idx
+                    elif any(k in col_name for k in ['name', 'ชื่อ']) and 'name' not in header_indices:
+                        header_indices['name'] = idx
+                    elif any(k in col_name for k in ['dept', 'department', 'แผนก']) and 'dept' not in header_indices:
+                        header_indices['dept'] = idx
+                    elif any(k in col_name for k in ['date', 'วันที่']) and 'date' not in header_indices:
+                        header_indices['date'] = idx
+                    elif any(k in col_name for k in ['time', 'scan', 'เวลา']) and 'time' not in header_indices:
+                        header_indices['time'] = idx
+                header_found = True
+                continue
+
+        if header_found:
+            ac_idx = header_indices.get('ac')
+            name_idx = header_indices.get('name')
+            dept_idx = header_indices.get('dept')
+            date_idx = header_indices.get('date')
+            time_idx = header_indices.get('time')
+
+            ac_val = normalize_emp_id(row_cleaned[ac_idx]) if ac_idx is not None and ac_idx < len(row_cleaned) else ""
+            name_val = row_cleaned[name_idx] if name_idx is not None and name_idx < len(row_cleaned) else ""
+            dept_val = row_cleaned[dept_idx] if dept_idx is not None and dept_idx < len(row_cleaned) else ""
+            date_val = row_cleaned[date_idx] if date_idx is not None and date_idx < len(row_cleaned) else ""
+            time_val = row_cleaned[time_idx] if time_idx is not None and time_idx < len(row_cleaned) else ""
+            if time_val.lower() in ('nan', 'none', '-'):
+                time_val = ""
+
+            d_obj = parse_date_to_date_obj(date_val)
+            if ac_val or name_val:
+                records.append({
+                    'ac_no': ac_val,
+                    'name': name_val,
+                    'dept': dept_val,
+                    'date': d_obj,
+                    'time': time_val,
+                    'source_file': fname
+                })
+
+    return records
+
+
+def parse_multiple_fingerprint_files(file_list):
+    """
+    อ่านและรวมข้อมูลจากไฟล์สแกนนิ้วหลาย ๆ ไฟล์พร้อมกัน
+    Returns: (all_records, files_summary, dates_summary)
+    """
+    all_records = []
+    files_summary = []
+    dates_dict = {}
+
+    for fp in file_list:
+        if not fp or not os.path.exists(fp):
+            continue
+        recs = read_fingerprint_file(fp)
+        dates_in_file = set(r['date'] for r in recs if r.get('date'))
+        files_summary.append({
+            'path': fp,
+            'filename': os.path.basename(fp),
+            'records_count': len(recs),
+            'dates': sorted(list(dates_in_file)),
+            'size': os.path.getsize(fp)
+        })
+        all_records.extend(recs)
+        for r in recs:
+            d = r.get('date')
+            if d:
+                dates_dict.setdefault(d, []).append(r)
+
+    return all_records, files_summary, dates_dict
+
+
+def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=None):
+    """
+    กรอกเวลาสแกนนิ้วลงในไฟล์ STAFF TIME (.xlsx) ทับไฟล์เดิมทันที (Direct Overwrite):
+    - ตรงวัน: แมป date กับชีทรายวันใน STAFF TIME
+    - ตรงเลข: แมป AC-No กับแถวพนักงานในคอลัมน์ A (หรือชื่อในคอลัมน์ B)
+    - กรอกเวลา: เขียนข้อความเวลาลงช่อง E (scan_col)
+    """
+    if not main_file or not os.path.exists(main_file):
+        return {'success': False, 'error': f"ไม่พบไฟล์ STAFF TIME: {main_file}"}
+
+    if not scan_records:
+        return {'success': False, 'error': "ไม่พบข้อมูลรายการสแกนนิ้วที่จะบันทึก"}
+
+    try:
+        wb = openpyxl.load_workbook(main_file)
+    except PermissionError:
+        return {
+            'success': False,
+            'error': f"ไฟล์ {os.path.basename(main_file)} กำลังถูกเปิดอยู่ในโปรแกรม Excel กรุณาปิดโปรแกรม Excel ก่อนดำเนินการ"
+        }
+    except Exception as e:
+        return {'success': False, 'error': f"ไม่สามารถเปิดไฟล์ Excel ได้: {e}"}
+
+    sheet_date_map = map_workbook_sheets(wb)
+    cfg = dict(col_config or get_default_column_config())
+
+    # Group records by date
+    by_date = {}
+    for r in scan_records:
+        d = r.get('date')
+        if d:
+            by_date.setdefault(d, []).append(r)
+
+    updated_count = 0
+    empty_count = 0
+    unmatched_emps = []
+    unmatched_dates = []
+    sheets_touched = set()
+
+    for d, d_recs in by_date.items():
+        s_name = sheet_date_map.get(d)
+        if not s_name or s_name not in wb.sheetnames:
+            unmatched_dates.append(d)
+            continue
+
+        ws = wb[s_name]
+        d_cfg = detect_daily_sheet_columns(ws, default_cfg=cfg)
+        emp_id_col = d_cfg.get('emp_id_col', 'A').upper()
+        emp_name_col = d_cfg.get('emp_name_col', 'B').upper()
+        scan_col = d_cfg.get('scan_col', 'E').upper()
+        start_row = int(d_cfg.get('start_row', 2))
+
+        # Build fast lookup map for this sheet
+        id_map = {}
+        name_map = {}
+        for r in range(start_row, ws.max_row + 1):
+            val_id = normalize_emp_id(ws[f"{emp_id_col}{r}"].value)
+            val_name = clean_thai_name(str(ws[f"{emp_name_col}{r}"].value or ''))
+            if val_id:
+                id_map[val_id] = r
+                id_map[val_id.lstrip('0')] = r
+            if val_name:
+                name_map[val_name] = r
+
+        for r_item in d_recs:
+            r_id = r_item.get('ac_no', '').strip()
+            r_name = clean_thai_name(r_item.get('name', ''))
+            t_str = r_item.get('time', '').strip()
+
+            if not t_str:
+                empty_count += 1
+                continue
+
+            target_row = id_map.get(r_id) or id_map.get(r_id.lstrip('0'))
+            if not target_row and r_name in name_map:
+                target_row = name_map[r_name]
+            if not target_row and r_name:
+                for nm, rx in name_map.items():
+                    if check_name_similarity(r_name, nm):
+                        target_row = rx
+                        break
+
+            if target_row:
+                ws[f"{scan_col}{target_row}"].value = t_str
+                updated_count += 1
+                sheets_touched.add(s_name)
+            else:
+                unmatched_emps.append({
+                    'ac_no': r_id,
+                    'name': r_item.get('name', ''),
+                    'date': d,
+                    'sheet': s_name,
+                    'time': t_str
+                })
+
+    try:
+        wb.save(main_file)
+        wb.close()
+    except PermissionError:
+        return {
+            'success': False,
+            'error': f"ไฟล์ {os.path.basename(main_file)} กำลังถูกเปิดอยู่ในโปรแกรม Excel กรุณาปิดโปรแกรม Excel แล้วลองใหม่อีกครั้ง"
+        }
+    except Exception as e:
+        return {'success': False, 'error': f"ไม่สามารถบันทึกไฟล์ Excel ได้: {e}"}
+
+    return {
+        'success': True,
+        'updated_count': updated_count,
+        'empty_count': empty_count,
+        'unmatched_count': len(unmatched_emps),
+        'sheets_updated': len(sheets_touched),
+        'dates_processed': len(by_date),
+        'total_records': len(scan_records),
+        'unmatched_dates': unmatched_dates,
+        'unmatched_emps': unmatched_emps
+    }
+
+
+# -------------------------------------------------------------
 # หน้าต่างโมดอล: คู่มือการใช้งานระบบ (User Manual Dialog)
 # ออกแบบให้อ่านง่าย ชัดเจน ตัวหนังสือใหญ่ สบายตาสำหรับผู้ใหญ่ (Senior-Friendly)
 # -------------------------------------------------------------
@@ -4205,6 +4563,460 @@ class AnomalyDialog(ctk.CTkToplevel):
         except Exception as e:
             messagebox.showerror("เกิดข้อผิดพลาด", f"ไม่สามารถบันทึกไฟล์ Excel ได้: {str(e)}", parent=self)
 
+
+# -------------------------------------------------------------
+# หน้าต่างโมดอล: ระบบนำเข้าเวลาสแกนนิ้วอัตโนมัติ (Batch Fingerprint Importer Dialog)
+# รองรับการเลือกหลายไฟล์พร้อมกัน (Multi-File) และกรอกทับไฟล์ STAFF TIME เดิมทันที
+# -------------------------------------------------------------
+
+class FingerprintImportDialog(ctk.CTkToplevel):
+    def __init__(self, parent, main_file=None, col_config=None, icon_path=None, on_success_callback=None):
+        super().__init__(parent)
+        self.parent = parent
+        self.main_file = main_file
+        self.col_config = col_config
+        self.on_success_callback = on_success_callback
+        self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
+
+        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.3.0")
+        center_window(self, 1180, 860, parent)
+        self.minsize(1040, 720)
+
+        if icon_path and os.path.exists(icon_path):
+            try:
+                self.iconbitmap(icon_path)
+            except Exception:
+                pass
+
+        self.selected_files = []
+        self.all_records = []
+        self.files_summary = []
+        self.dates_dict = {}
+
+        self.setup_ui()
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+
+        # รองรับ Drag and Drop หลายไฟล์
+        try:
+            import windnd
+            windnd.hook_dropfiles(self, func=self.on_files_dropped)
+        except Exception:
+            pass
+
+        self.grab_set()
+        self.focus_force()
+
+    def setup_ui(self):
+        # 1. Header (Microsoft Fluent 2 Banner)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
+        header.pack(fill="x")
+
+        lbl_t = ctk.CTkLabel(
+            header,
+            text="📥 ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=28),
+            text_color=COLOR_TEXT_PRIMARY
+        )
+        lbl_t.pack(pady=(14, 2))
+
+        lbl_sub = ctk.CTkLabel(
+            header,
+            text="ดึงเวลาจากไฟล์เครื่องสแกน (.csv / .xlsx / .txt) กรอกลงชีทรายวันของไฟล์ STAFF TIME ตามวันและรหัสพนักงานอัตโนมัติ",
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            text_color=COLOR_TEXT_SECONDARY
+        )
+        lbl_sub.pack(pady=(0, 14))
+
+        # Main scrollable area
+        main_content = ctk.CTkFrame(self, fg_color="transparent")
+        main_content.pack(fill="both", expand=True, padx=18, pady=(10, 8))
+
+        # 2. Target File Section (Bento Card 1)
+        target_card = ctk.CTkFrame(main_content, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+        target_card.pack(fill="x", pady=(0, 10))
+        target_card.grid_columnconfigure(1, weight=1)
+
+        lbl_target_title = ctk.CTkLabel(
+            target_card,
+            text="🎯 แฟ้มหลัก STAFF TIME ปลายทาง:",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            text_color="#0f172a"
+        )
+        lbl_target_title.grid(row=0, column=0, padx=(16, 8), pady=12, sticky="w")
+
+        self.lbl_target_path = ctk.CTkLabel(
+            target_card,
+            text=os.path.basename(self.main_file) if self.main_file else "ยังไม่ได้เลือกไฟล์ STAFF TIME (.xlsx)",
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            text_color="#1d4ed8" if self.main_file else "#b91c1c"
+        )
+        self.lbl_target_path.grid(row=0, column=1, padx=6, pady=12, sticky="w")
+
+        btn_browse_target = ctk.CTkButton(
+            target_card,
+            text="📂 เปลี่ยนไฟล์หลัก",
+            font=ctk.CTkFont(family=self.font_family_bold, size=16),
+            fg_color="#e2e8f0",
+            hover_color="#cbd5e1",
+            text_color="#334155",
+            width=140,
+            height=40,
+            corner_radius=8,
+            command=self.browse_target_file
+        )
+        btn_browse_target.grid(row=0, column=2, padx=(6, 16), pady=12, sticky="e")
+
+        # 3. Source Fingerprint Multi-File Drop Area (Bento Card 2)
+        source_card = ctk.CTkFrame(main_content, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#93c5fd")
+        source_card.pack(fill="x", pady=(0, 10))
+
+        drop_box = ctk.CTkFrame(source_card, fg_color="#eff6ff", corner_radius=10, border_width=1, border_color="#bfdbfe")
+        drop_box.pack(fill="x", padx=14, pady=12)
+
+        lbl_drop_ico = ctk.CTkLabel(drop_box, text="📁", font=ctk.CTkFont(size=32))
+        lbl_drop_ico.pack(pady=(12, 2))
+
+        lbl_drop_inst = ctk.CTkLabel(
+            drop_box,
+            text="ลากไฟล์สแกนนิ้ว (.csv / .xlsx / .xls / .txt) มาวางที่นี่ หรือกดปุ่มด้านล่าง",
+            font=ctk.CTkFont(family=self.font_family_bold, size=20),
+            text_color="#1e40af"
+        )
+        lbl_drop_inst.pack(pady=(0, 4))
+
+        lbl_drop_sub = ctk.CTkLabel(
+            drop_box,
+            text="• สามารถเลือกพร้อมกันได้หลายไฟล์ในครั้งเดียว (เช่น งวด 7 วัน เลือกพร้อมกัน 7 ไฟล์ได้ทันที)\n• รองรับไฟล์ที่ส่งออกจากเครื่องสแกนนิ้วทุกยี่ห้อ (AC-No, Name, Date, Time)",
+            font=ctk.CTkFont(family=self.font_family, size=16),
+            text_color="#475569"
+        )
+        lbl_drop_sub.pack(pady=(0, 10))
+
+        btn_row = ctk.CTkFrame(drop_box, fg_color="transparent")
+        btn_row.pack(pady=(0, 14))
+
+        btn_select_files = ctk.CTkButton(
+            btn_row,
+            text="📂 เลือกไฟล์สแกนนิ้ว (เลือกได้หลายไฟล์พร้อมกัน)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#1d4ed8",
+            hover_color="#1e40af",
+            height=46,
+            corner_radius=8,
+            command=self.browse_scan_files
+        )
+        btn_select_files.pack(side="left", padx=6)
+
+        btn_clear_files = ctk.CTkButton(
+            btn_row,
+            text="✕ ล้างรายการไฟล์",
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
+            fg_color="#e2e8f0",
+            hover_color="#cbd5e1",
+            text_color="#475569",
+            height=46,
+            corner_radius=8,
+            command=self.clear_scan_files
+        )
+        btn_clear_files.pack(side="left", padx=6)
+
+        # 4. Bento KPI Summary Bar
+        self.kpi_frame = ctk.CTkFrame(main_content, fg_color="transparent")
+        self.kpi_frame.pack(fill="x", pady=(0, 8))
+        for col_i in range(4):
+            self.kpi_frame.grid_columnconfigure(col_i, weight=1)
+
+        self.lbl_kpi_files = self._create_kpi_card(self.kpi_frame, 0, "จำนวนไฟล์ที่เลือก", "0 ไฟล์", "#0f172a", "#f1f5f9")
+        self.lbl_kpi_dates = self._create_kpi_card(self.kpi_frame, 1, "จำนวนวันที่ตรวจพบ", "0 วัน", "#0369a1", "#e0f2fe")
+        self.lbl_kpi_emps = self._create_kpi_card(self.kpi_frame, 2, "พนักงานทั้งหมด", "0 คน", "#7c3aed", "#f3e8ff")
+        self.lbl_kpi_scans = self._create_kpi_card(self.kpi_frame, 3, "เวลาสแกนที่จะกรอก", "0 รายการ", "#15803d", "#dcfce7")
+
+        # 5. Breakdown & Match Preview Container
+        lbl_preview_title = ctk.CTkLabel(
+            main_content,
+            text="📋 รายละเอียดไฟล์และการจับคู่ชีทรายวัน (Sheet Matching Preview):",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            text_color="#334155"
+        )
+        lbl_preview_title.pack(anchor="w", pady=(4, 4))
+
+        self.scroll_preview = ctk.CTkScrollableFrame(main_content, fg_color="#f8fafc", corner_radius=12, border_width=1, border_color="#cbd5e1")
+        self.scroll_preview.pack(fill="both", expand=True, pady=(0, 6))
+        self.scroll_preview.grid_columnconfigure(0, weight=1)
+
+        self.render_empty_state()
+
+        # 6. Bottom Action Bar
+        bot_bar = ctk.CTkFrame(self, fg_color="transparent")
+        bot_bar.pack(fill="x", padx=18, pady=(0, 14))
+
+        self.lbl_status_hint = ctk.CTkLabel(
+            bot_bar,
+            text="กรุณาเลือกไฟล์สแกนนิ้วเพื่อเริ่มต้นการกรอกข้อมูลอัตโนมัติ",
+            font=ctk.CTkFont(family=self.font_family, size=17),
+            text_color="#64748b"
+        )
+        self.lbl_status_hint.pack(side="left")
+
+        btn_close = ctk.CTkButton(
+            bot_bar,
+            text="✕ ปิดหน้าต่าง",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#334155",
+            hover_color="#1e293b",
+            height=50,
+            width=140,
+            corner_radius=10,
+            command=self.destroy
+        )
+        btn_close.pack(side="right")
+
+        self.btn_execute = ctk.CTkButton(
+            bot_bar,
+            text="🚀 เริ่มกรอกเวลาลงไฟล์ STAFF TIME (บันทึกทับอัตโนมัติ)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=20),
+            fg_color="#059669",
+            hover_color="#047857",
+            height=50,
+            width=430,
+            corner_radius=10,
+            state="disabled",
+            command=self.execute_import
+        )
+        self.btn_execute.pack(side="right", padx=(0, 12))
+
+        add_tooltip(btn_select_files, "กดเลือกไฟล์สแกนนิ้ว (.csv, .xlsx, .txt) โดยสามารถกด Ctrl หรือ Shift เพื่อเลือกหลายไฟล์พร้อมกัน")
+        add_tooltip(self.btn_execute, "บันทึกเวลาสแกนดิบทั้งหมดลงช่อง E ของชีทรายวันที่ตรงกันในไฟล์ STAFF TIME ทันที")
+        add_tooltip(btn_browse_target, "เลือกแฟ้มหลัก STAFF TIME (.xlsx) ที่ต้องการนำเวลาเข้าไปบันทึก")
+        add_tooltip(btn_clear_files, "ล้างรายการไฟล์สแกนนิ้วทั้งหมดที่เลือกไว้")
+        add_tooltip(btn_close, "ปิดหน้าต่างนำเข้าเวลาสแกนนิ้ว")
+
+    def _create_kpi_card(self, parent, col, title, initial_val, text_col, bg_col):
+        card = ctk.CTkFrame(parent, fg_color=bg_col, corner_radius=14, border_width=1.5, border_color="#cbd5e1")
+        card.grid(row=0, column=col, padx=6, pady=4, sticky="nsew")
+        lbl_v = ctk.CTkLabel(card, text=initial_val, font=ctk.CTkFont(family=self.font_family_bold, size=36), text_color=text_col)
+        lbl_v.pack(pady=(10, 2))
+        lbl_t = ctk.CTkLabel(card, text=title, font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#334155")
+        lbl_t.pack(pady=(0, 10))
+        return lbl_v
+
+    def render_empty_state(self):
+        for w in self.scroll_preview.winfo_children():
+            w.destroy()
+        empty_box = ctk.CTkFrame(self.scroll_preview, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#e2e8f0")
+        empty_box.pack(fill="x", padx=10, pady=20)
+        lbl = ctk.CTkLabel(
+            empty_box,
+            text="ยังไม่มีไฟล์สแกนนิ้วในรายการ\nกรุณากดปุ่ม 'เลือกไฟล์สแกนนิ้ว' หรือลากไฟล์มาวางในกรอบด้านบน",
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            text_color="#94a3b8",
+            justify="center"
+        )
+        lbl.pack(pady=30)
+
+    def browse_target_file(self):
+        f = filedialog.askopenfilename(
+            parent=self,
+            title="เลือกไฟล์หลัก STAFF TIME (.xlsx)",
+            filetypes=[("Excel Files (*.xlsx)", "*.xlsx"), ("All Files (*.*)", "*.*")]
+        )
+        if f:
+            self.main_file = f
+            self.lbl_target_path.configure(text=os.path.basename(f), text_color="#1d4ed8")
+            if self.selected_files:
+                self.process_selected_files()
+
+    def on_files_dropped(self, files):
+        if not files:
+            return
+        decoded_files = [f.decode('utf-8', errors='ignore') if isinstance(f, bytes) else str(f) for f in files]
+        valid_files = [f for f in decoded_files if os.path.exists(f) and os.path.splitext(f)[1].lower() in ('.csv', '.xlsx', '.xls', '.txt')]
+        if valid_files:
+            self.add_files(valid_files)
+
+    def browse_scan_files(self):
+        files = filedialog.askopenfilenames(
+            parent=self,
+            title="เลือกไฟล์สแกนลายนิ้วมือ (เลือกได้หลายไฟล์พร้อมกัน)",
+            filetypes=[
+                ("Fingerprint Scans (*.csv, *.xlsx, *.xls, *.txt)", "*.csv;*.xlsx;*.xls;*.txt"),
+                ("CSV Files (*.csv)", "*.csv"),
+                ("Excel Files (*.xlsx;*.xls)", "*.xlsx;*.xls"),
+                ("Text Files (*.txt)", "*.txt"),
+                ("All Files (*.*)", "*.*")
+            ]
+        )
+        if files:
+            self.add_files(list(files))
+
+    def add_files(self, new_files):
+        for f in new_files:
+            if f not in self.selected_files:
+                self.selected_files.append(f)
+        self.process_selected_files()
+
+    def clear_scan_files(self):
+        self.selected_files = []
+        self.all_records = []
+        self.files_summary = []
+        self.dates_dict = {}
+        self.lbl_kpi_files.configure(text="0 ไฟล์")
+        self.lbl_kpi_dates.configure(text="0 วัน")
+        self.lbl_kpi_emps.configure(text="0 คน")
+        self.lbl_kpi_scans.configure(text="0 รายการ")
+        self.lbl_status_hint.configure(text="กรุณาเลือกไฟล์สแกนนิ้วเพื่อเริ่มต้นการกรอกข้อมูลอัตโนมัติ", text_color="#64748b")
+        self.btn_execute.configure(state="disabled")
+        self.render_empty_state()
+
+    def process_selected_files(self):
+        if not self.selected_files:
+            self.clear_scan_files()
+            return
+
+        all_records, files_summary, dates_dict = parse_multiple_fingerprint_files(self.selected_files)
+        self.all_records = all_records
+        self.files_summary = files_summary
+        self.dates_dict = dates_dict
+
+        unique_emps = set(r['ac_no'] for r in all_records if r.get('ac_no'))
+        scans_count = sum(1 for r in all_records if r.get('time'))
+
+        self.lbl_kpi_files.configure(text=f"{len(self.selected_files):,} ไฟล์")
+        self.lbl_kpi_dates.configure(text=f"{len(dates_dict):,} วัน")
+        self.lbl_kpi_emps.configure(text=f"{len(unique_emps):,} คน")
+        self.lbl_kpi_scans.configure(text=f"{scans_count:,} รายการ")
+
+        # Map with STAFF TIME sheets
+        sheet_map = {}
+        if self.main_file and os.path.exists(self.main_file):
+            try:
+                wb = openpyxl.load_workbook(self.main_file, read_only=True)
+                sheet_map = map_workbook_sheets(wb)
+                wb.close()
+            except Exception:
+                pass
+
+        # Render Breakdown
+        for w in self.scroll_preview.winfo_children():
+            w.destroy()
+
+        if not dates_dict:
+            self.render_empty_state()
+            self.lbl_status_hint.configure(text="⚠️ ไม่พบข้อมูลวันที่และเวลาสแกนในไฟล์ที่เลือก", text_color="#b91c1c")
+            self.btn_execute.configure(state="disabled")
+            return
+
+        sorted_dates = sorted(dates_dict.keys())
+        all_sheets_found = True
+
+        for idx, dt in enumerate(sorted_dates, 1):
+            d_recs = dates_dict[dt]
+            d_scans = sum(1 for r in d_recs if r.get('time'))
+            target_sheet = sheet_map.get(dt)
+            is_matched = bool(target_sheet)
+            if not is_matched:
+                all_sheets_found = False
+
+            card = ctk.CTkFrame(self.scroll_preview, fg_color="#ffffff", corner_radius=10, border_width=1.5, border_color="#86efac" if is_matched else "#fca5a5")
+            card.pack(fill="x", pady=4, padx=4)
+            card.grid_columnconfigure(0, weight=1)
+
+            top_row = ctk.CTkFrame(card, fg_color="transparent")
+            top_row.pack(fill="x", padx=14, pady=(10, 4))
+            top_row.grid_columnconfigure(0, weight=1)
+
+            dt_str = dt.strftime('%d/%m/%Y')
+            lbl_d = ctk.CTkLabel(
+                top_row,
+                text=f"[{idx:02d}] วันที่: {dt_str}   |   รวม {len(d_recs):,} คน (มีเวลาสแกน {d_scans:,} คน)",
+                font=ctk.CTkFont(family=self.font_family_bold, size=18),
+                text_color="#0f172a"
+            )
+            lbl_d.grid(row=0, column=0, sticky="w")
+
+            badge = ctk.CTkLabel(
+                top_row,
+                text=f" ✅ พบชีท '{target_sheet}' ตรงกัน " if is_matched else " ⚠️ ไม่พบชีทในไฟล์ STAFF TIME ",
+                font=ctk.CTkFont(family=self.font_family_bold, size=15),
+                fg_color="#dcfce7" if is_matched else "#fee2e2",
+                text_color="#15803d" if is_matched else "#b91c1c",
+                corner_radius=6,
+                height=30
+            )
+            badge.grid(row=0, column=1, sticky="e")
+
+            mid_row = ctk.CTkFrame(card, fg_color="transparent")
+            mid_row.pack(fill="x", padx=14, pady=(0, 8))
+
+            src_files = list(set(r.get('source_file', '') for r in d_recs))
+            lbl_sources = ctk.CTkLabel(
+                mid_row,
+                text=f"• แหล่งข้อมูล: {', '.join(src_files)}",
+                font=ctk.CTkFont(family=self.font_family, size=16),
+                text_color="#64748b"
+            )
+            lbl_sources.pack(anchor="w")
+
+        if self.main_file and os.path.exists(self.main_file):
+            if all_sheets_found:
+                self.lbl_status_hint.configure(text=f"พร้อมดำเนินการ! ตรวจพบชีทตรงกันครบทั้ง {len(sorted_dates)} วัน", text_color="#15803d")
+            else:
+                self.lbl_status_hint.configure(text=f"พร้อมดำเนินการบางส่วน (บางวันไม่พบชีทตรงกันในไฟล์ STAFF TIME)", text_color="#b45309")
+            self.btn_execute.configure(state="normal")
+        else:
+            self.lbl_status_hint.configure(text="กรุณาเลือกไฟล์ STAFF TIME (.xlsx) ปลายทางก่อนเริ่มกรอกข้อมูล", text_color="#b91c1c")
+            self.btn_execute.configure(state="disabled")
+
+    def execute_import(self):
+        if not self.main_file or not os.path.exists(self.main_file):
+            messagebox.showerror("ข้อผิดพลาด", "ไม่พบไฟล์ STAFF TIME ปลายทางสำหรับกรอกข้อมูล", parent=self)
+            return
+
+        if not self.all_records:
+            messagebox.showinfo("ไม่มีข้อมูล", "ไม่พบข้อมูลเวลาสแกนนิ้วที่จะดำเนินการ", parent=self)
+            return
+
+        scans_count = sum(1 for r in self.all_records if r.get('time'))
+        confirm = messagebox.askyesno(
+            "ยืนยันการกรอกเวลาสแกนนิ้ว (บันทึกทับอัตโนมัติ)",
+            f"ระบบจะนำเวลาสแกนนิ้วจำนวน {scans_count:,} รายการ (จาก {len(self.selected_files)} ไฟล์ รวม {len(self.dates_dict)} วัน)\n"
+            f"ไปกรอกลงในช่อง E ของชีทรายวัน และบันทึกทับไฟล์เดิมทันที:\n\n"
+            f"📁 {os.path.basename(self.main_file)}\n\n"
+            f"ต้องการเริ่มดำเนินการทันทีหรือไม่?",
+            parent=self
+        )
+        if not confirm:
+            return
+
+        self.btn_execute.configure(state="disabled", text="⏳ กำลังกรอกข้อมูลลง Excel...")
+        self.update_idletasks()
+
+        res = inject_fingerprint_scans_to_workbook(self.main_file, self.all_records, self.col_config)
+
+        self.btn_execute.configure(state="normal", text="🚀 เริ่มกรอกเวลาลงไฟล์ STAFF TIME (บันทึกทับอัตโนมัติ)")
+
+        if res.get('success'):
+            msg = (
+                f"🎉 บันทึกเวลาสแกนนิ้วลงไฟล์ STAFF TIME เรียบร้อยแล้ว!\n\n"
+                f"• จำนวนรายการที่อัปเดต: {res['updated_count']:,} รายการ\n"
+                f"• จำนวนชีทที่อัปเดต: {res['sheets_updated']:,} ชีท\n"
+                f"• วันที่ครอบคลุม: {res['dates_processed']:,} วัน\n"
+                f"• บันทึกลงไฟล์เดิม: {os.path.basename(self.main_file)}\n\n"
+                f"ระบบพร้อมให้ท่านทำการ Pre-Check หรือเริ่มประมวลผลต่อได้ทันทีครับ"
+            )
+            messagebox.showinfo("ดำเนินการสำเร็จ", msg, parent=self)
+
+            if self.on_success_callback:
+                try:
+                    self.on_success_callback(res)
+                except Exception:
+                    pass
+
+            self.destroy()
+        else:
+            messagebox.showerror("เกิดข้อผิดพลาด", res.get('error', 'ไม่สามารถบันทึกข้อมูลได้'), parent=self)
+
 # -------------------------------------------------------------
 # ระบบอัปเดตโปรแกรมอัตโนมัติผ่าน GitHub Releases (Auto-Updater)
 # -------------------------------------------------------------
@@ -5169,11 +5981,26 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
+            width=78,
             height=38,
             corner_radius=6,
             command=self.open_manual
         )
         btn_manual.pack(side="left", padx=2, pady=2)
+
+        btn_import_scan = ctk.CTkButton(
+            nav_segmented,
+            text="📥 สแกนนิ้ว",
+            font=self.font_sm,
+            fg_color="transparent",
+            hover_color=self.color_card_bg,
+            text_color=self.color_text_primary,
+            width=98,
+            height=38,
+            corner_radius=6,
+            command=self.open_fingerprint_importer
+        )
+        btn_import_scan.pack(side="left", padx=2, pady=2)
 
         btn_analytics = ctk.CTkButton(
             nav_segmented,
@@ -5182,6 +6009,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
+            width=78,
             height=38,
             corner_radius=6,
             command=self.open_analytics
@@ -5195,6 +6023,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_warning,
+            width=118,
             height=38,
             corner_radius=6,
             command=self.open_anomaly_dialog
@@ -5208,6 +6037,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
+            width=108,
             height=38,
             corner_radius=6,
             command=self.open_inspector
@@ -5226,7 +6056,7 @@ class ModernCustomTkinterApp:
             hover_color=self.color_primary_hover,
             text_color="#ffffff",
             height=38,
-            width=118,
+            width=112,
             corner_radius=8,
             command=self.open_updater
         )
@@ -5239,7 +6069,7 @@ class ModernCustomTkinterApp:
             variable=self.theme_mode_var,
             command=self.on_theme_mode_changed,
             font=self.font_util,
-            width=175,
+            width=165,
             height=38,
             corner_radius=8,
             selected_color=self.color_primary,
@@ -5257,7 +6087,7 @@ class ModernCustomTkinterApp:
             variable=self.font_scale_var,
             command=self.on_font_scale_changed,
             font=self.font_util,
-            width=165,
+            width=155,
             height=38,
             corner_radius=8,
             selected_color=self.color_primary,
@@ -5272,6 +6102,7 @@ class ModernCustomTkinterApp:
         self._update_segmented_button_colors(self.seg_font, self.font_scale_var.get())
 
         add_tooltip(btn_manual, "เปิดคู่มือการใช้งานระบบ บันทึกเวลาและการประมวลผลการลาอย่างละเอียด")
+        add_tooltip(btn_import_scan, "นำเข้าไฟล์สแกนลายนิ้วมือ (.csv / .xlsx) หลายไฟล์พร้อมกัน และกรอกเวลาลงชีทรายวันของไฟล์ STAFF TIME อัตโนมัติ")
         add_tooltip(btn_analytics, "เปิดหน้าต่างวิเคราะห์สถิติภาพรวม การมาทำงานและประเภทการลาทั้งหมด")
         add_tooltip(btn_anomaly, "เปิดระบบวิเคราะห์เวลาผิดปกติ (ขาดสแกนขาเดียว / ไม่พบสแกนและไม่ลา)")
         add_tooltip(btn_inspector, "เปิดระบบตรวจสอบประวัติเวลาทำงานและข้อมูลย้อนหลังรายบุคคล")
@@ -6517,6 +7348,32 @@ class ModernCustomTkinterApp:
 
     def open_manual(self):
         ManualDialog(self.root, self.icon_path)
+
+    def open_fingerprint_importer(self):
+        """เปิดหน้าต่างนำเข้าเวลาสแกนนิ้วอัตโนมัติ (Batch Fingerprint Importer)"""
+        main_file = self.txt_main.get().strip()
+        col_cfg = self.get_column_config()
+
+        def _on_success(res):
+            self.log("=" * 68, "SUCCESS")
+            self.log(f"📥 นำเข้าเวลาสแกนลายนิ้วมือลงไฟล์ STAFF TIME สำเร็จเรียบร้อย!", "SUCCESS")
+            self.log(f"  • จำนวนรายการที่อัปเดต: {res.get('updated_count', 0):,} รายการ", "SUCCESS")
+            self.log(f"  • จำนวนชีทที่อัปเดต: {res.get('sheets_updated', 0):,} ชีท", "SUCCESS")
+            self.log(f"  • วันที่ครอบคลุม: {res.get('dates_processed', 0):,} วัน", "SUCCESS")
+            self.log(f"  • ไฟล์ที่บันทึกทับ: {os.path.basename(main_file or '')}", "SUCCESS")
+            self.log("=" * 68, "SUCCESS")
+            self.show_toast(f"บันทึกเวลาสแกนนิ้ว {res.get('updated_count', 0):,} รายการสำเร็จ!", "success")
+            if main_file and os.path.exists(main_file):
+                self.update_stepper(1, True)
+                self.on_file_changed()
+
+        FingerprintImportDialog(
+            parent=self.root,
+            main_file=main_file if (main_file and os.path.exists(main_file)) else None,
+            col_config=col_cfg,
+            icon_path=self.icon_path,
+            on_success_callback=_on_success
+        )
 
     def open_inspector(self):
         main_file = self.txt_main.get().strip()

@@ -23,7 +23,12 @@ from app import (
     resolve_workbook_columns,
     get_formula_pattern_for_col,
     map_workbook_sheets,
-    evaluate_all_records
+    evaluate_all_records,
+    parse_date_to_date_obj,
+    normalize_emp_id,
+    read_fingerprint_file,
+    parse_multiple_fingerprint_files,
+    inject_fingerprint_scans_to_workbook
 )
 
 
@@ -493,6 +498,74 @@ def test_holiday_checkout_rule():
     assert item['cell_updates']['L2'] == time(15, 0) # Check-Out column is Col L in this layout (or M depending on cols)
 
 
+def test_fingerprint_batch_import():
+    """ทดสอบระบบนำเข้าเวลาสแกนนิ้วอัตโนมัติหลายไฟล์พร้อมกัน และกรอกทับไฟล์เดิมทันที"""
+    import tempfile, os, openpyxl
+
+    # 1. ทดสอบ parse_date_to_date_obj
+    assert parse_date_to_date_obj("02/11/2026") == date(2026, 11, 2)
+    assert parse_date_to_date_obj("02/11/2569") == date(2026, 11, 2)
+    assert parse_date_to_date_obj("2026-11-02") == date(2026, 11, 2)
+    assert parse_date_to_date_obj("2.11.26") == date(2026, 11, 2)
+    assert parse_date_to_date_obj(None) is None
+
+    # 2. ทดสอบ normalize_emp_id
+    assert normalize_emp_id("2396.0") == "2396"
+    assert normalize_emp_id(" 3317 ") == "3317"
+    assert normalize_emp_id("05539") == "05539"
+
+    # 3. ทดสอบการอ่านไฟล์ CSV สแกนนิ้วตามฟอร์แมตจริงที่ผู้ใช้ส่งมา
+    sample_csv = (
+        "AC-No,Name,Department,Date,Time\n"
+        "2396,วิบูลย์ศักดิ์ ตันติเ,Staff 1856,02/11/2026,07:22 07:22 07:23 18:35 18:35\n"
+        "3317,ธีระพงษ์ ปลื้มอารมณ์,Staff 1856,02/11/2026,08:21 18:55\n"
+        "3389,บรรเจิด พุทธรัตน์,Staff 1856,02/11/2026,07:04 07:05 07:22 19:45 19:45\n"
+        "3678,สุภาพร ปัญญาพ่อ,Staff 1856,02/11/2026,\n"
+    )
+    with tempfile.NamedTemporaryFile('w', delete=False, suffix='.csv', encoding='utf-8') as f:
+        f.write(sample_csv)
+        csv_path = f.name
+
+    recs = read_fingerprint_file(csv_path)
+    assert len(recs) == 4, f"Expected 4 records, got {len(recs)}"
+    assert recs[0]['ac_no'] == '2396'
+    assert recs[0]['date'] == date(2026, 11, 2)
+    assert recs[0]['time'] == '07:22 07:22 07:23 18:35 18:35'
+    assert recs[3]['time'] == ''
+
+    # 4. ทดสอบ inject_fingerprint_scans_to_workbook ลงชีทจริง
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "02.11.26"
+    ws['A1'] = 'AC-No'; ws['B1'] = 'Name'; ws['E1'] = 'Time'
+    ws['A2'] = '2396'; ws['B2'] = 'วิบูลย์ศักดิ์ ตันติเ'; ws['E2'] = None
+    ws['A3'] = '3317'; ws['B3'] = 'ธีระพงษ์ ปลื้มอารมณ์'; ws['E3'] = 'ไม่ได้แสกน'
+    ws['A4'] = '3389'; ws['B4'] = 'บรรเจิด พุทธรัตน์'; ws['E4'] = None
+    ws['A5'] = '3678'; ws['B5'] = 'สุภาพร ปัญญาพ่อ'; ws['E5'] = 'เดิม'
+
+    with tempfile.NamedTemporaryFile('wb', delete=False, suffix='.xlsx') as f_wb:
+        wb_path = f_wb.name
+    wb.save(wb_path)
+    wb.close()
+
+    res = inject_fingerprint_scans_to_workbook(wb_path, recs)
+    assert res['success'] is True, f"Injection failed: {res.get('error')}"
+    assert res['updated_count'] == 3, f"Expected 3 updated, got {res['updated_count']}"
+    assert res['sheets_updated'] == 1
+    assert res['empty_count'] == 1
+
+    wb_verify = openpyxl.load_workbook(wb_path)
+    ws_v = wb_verify["02.11.26"]
+    assert ws_v['E2'].value == '07:22 07:22 07:23 18:35 18:35'
+    assert ws_v['E3'].value == '08:21 18:55'
+    assert ws_v['E4'].value == '07:04 07:05 07:22 19:45 19:45'
+    assert ws_v['E5'].value == 'เดิม' # ช่องว่างในไฟล์สแกนจะไม่เขียนทับ
+    wb_verify.close()
+
+    os.remove(csv_path)
+    os.remove(wb_path)
+
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -508,4 +581,5 @@ if __name__ == "__main__":
     test_double_check_actual_and_adjusted_times()
     test_auto_detect_columns_and_buddhist_era_sheets()
     test_holiday_checkout_rule()
+    test_fingerprint_batch_import()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")
