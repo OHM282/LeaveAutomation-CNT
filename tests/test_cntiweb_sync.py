@@ -11,7 +11,10 @@ from cntiweb_sync import (
     parse_html_table_to_dataframe,
     export_dataframe_to_excel,
     normalize_dept_code,
-    DEFAULT_DEPARTMENTS
+    DEFAULT_DEPARTMENTS,
+    convert_year_to_ce,
+    extract_project_info_from_staff_time,
+    match_department_option
 )
 from app import parse_approval_records, parse_attendance_records, read_excel_safely
 
@@ -150,6 +153,59 @@ class TestCNTIWEBSync(unittest.TestCase):
         self.assertEqual(records[0]["target_col"], "L")
         self.assertEqual(records[0]["target_time"].hour, 7)
         self.assertEqual(records[0]["target_time"].minute, 30)
+
+    def test_convert_year_to_ce(self):
+        self.assertEqual(convert_year_to_ce(2569), 2026)
+        self.assertEqual(convert_year_to_ce(2567), 2024)
+        self.assertEqual(convert_year_to_ce(69), 2026)
+        self.assertEqual(convert_year_to_ce(26), 2026)
+        self.assertEqual(convert_year_to_ce(2026), 2026)
+
+    def test_match_department_option(self):
+        options = [
+            "BU20-Coconut 1 (11867)",
+            "ฝ่ายก่อสร้าง (40)",
+            "ฝ่ายก่อสร้าง ( 40 - Operation )",
+            "BU20-Pineapple Data Center (11856)",
+            "BU20-Marvel Project (11845)"
+        ]
+        # Match by normalized 4-digit code
+        self.assertEqual(match_department_option(options, "1856"), "BU20-Pineapple Data Center (11856)")
+        self.assertEqual(match_department_option(options, "1867"), "BU20-Coconut 1 (11867)")
+        self.assertEqual(match_department_option(options, "40"), "ฝ่ายก่อสร้าง (40)")
+        
+        # Match by 5-digit raw code (11856 -> 1856)
+        self.assertEqual(match_department_option(options, "11856"), "BU20-Pineapple Data Center (11856)")
+        
+        # Match by project name keywords
+        self.assertEqual(match_department_option(options, "", project_name="Pineapple Data Center"), "BU20-Pineapple Data Center (11856)")
+        self.assertEqual(match_department_option(options, "", project_name="Marvel"), "BU20-Marvel Project (11845)")
+
+    def test_extract_project_info_from_excel(self):
+        # Create a mock workbook with Row 4 project and Row 5 period
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "WK.3-4-5.1856"
+        ws.cell(4, 1, "โครงการหน่วยงาน : CN.11856 Pineapple Data Center")
+        ws.cell(5, 1, "งวดประจำวันที่ 25/10/2026 - 14/11/2026")
+        
+        # Add daily sheet
+        wb.create_sheet(title="25.10.26")
+        wb.create_sheet(title="14.11.26")
+        
+        mock_file = os.path.join(self.temp_dir, "STAFF_TIME_TEST.xlsx")
+        wb.save(mock_file)
+        wb.close()
+        
+        info = extract_project_info_from_staff_time(mock_file)
+        self.assertIsNotNone(info)
+        self.assertEqual(info["dept_code"], "1856")
+        self.assertIn("Pineapple Data Center", info["project_name"])
+        self.assertEqual(info["year"], "2026")
+        self.assertEqual(info["start_date"], "2026-10-25")
+        self.assertEqual(info["end_date"], "2026-11-14")
+        self.assertTrue(info["detected"])
 
 if __name__ == "__main__":
     unittest.main()

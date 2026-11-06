@@ -23,7 +23,9 @@ from cntiweb_sync import (
     save_credentials,
     fetch_department_list,
     normalize_dept_code,
-    DEFAULT_DEPARTMENTS
+    DEFAULT_DEPARTMENTS,
+    extract_project_info_from_staff_time,
+    match_department_option
 )
 
 class CNTIWEBSyncDialog(ctk.CTkToplevel):
@@ -95,11 +97,21 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         self.leave_count = 0
         self.att_count = 0
         
-        # Auto-detect period from main file
-        self.detected_year, self.detected_start_date, self.detected_end_date = self._auto_detect_period()
+        # Auto-detect project info and period from main file (Row 4, Row 5 & Daily sheets)
+        self.project_info = extract_project_info_from_staff_time(self.main_file)
+        self.detected_project_name = self.project_info.get("project_name", "")
+        self.detected_dept_code = self.project_info.get("dept_code", self.saved_creds.get("last_dept", "1856"))
+        self.detected_year = self.project_info.get("year", str(datetime.now().year))
+        self.detected_start_date = self.project_info.get("start_date", f"{self.detected_year}-11-01")
+        self.detected_end_date = self.project_info.get("end_date", f"{self.detected_year}-11-14")
+        self.is_excel_detected = self.project_info.get("detected", False)
 
         self.setup_ui()
         
+        # Auto-fetch live departments from CNTIWEB on startup if credentials exist
+        if self.saved_creds.get("username") and self.saved_creds.get("password"):
+            threading.Thread(target=self._auto_fetch_departments_on_init, daemon=True).start()
+
         # Apply Windows titlebar theme if supported
         try:
             from app import apply_windows_titlebar_theme
@@ -109,29 +121,6 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             
         self.grab_set()
         self.focus_force()
-
-    def _auto_detect_period(self):
-        """Auto detect year and date range from the loaded STAFF TIME workbook."""
-        year_str = str(datetime.now().year)
-        start_str = f"{year_str}-11-01"
-        end_str = f"{year_str}-11-14"
-        
-        if self.main_file and os.path.exists(self.main_file):
-            try:
-                from app import map_workbook_sheets
-                wb = openpyxl.load_workbook(self.main_file, read_only=True, data_only=True)
-                sheet_date_map = map_workbook_sheets(wb)
-                wb.close()
-                if sheet_date_map:
-                    all_dates = sorted(sheet_date_map.keys())
-                    min_d = all_dates[0]
-                    max_d = all_dates[-1]
-                    year_str = str(min_d.year)
-                    start_str = min_d.strftime("%Y-%m-%d")
-                    end_str = max_d.strftime("%Y-%m-%d")
-            except Exception:
-                pass
-        return year_str, start_str, end_str
 
     def setup_ui(self):
         # 1. Header Hero Banner
@@ -267,8 +256,25 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         lbl_c2_title = ctk.CTkLabel(c2_head, text="🏢 2. กำหนดหน่วยงานและช่วงเวลางวดงาน (Project & Period)", font=self.font_section, text_color=self.color_text_primary)
         lbl_c2_title.pack(side="left")
         
+        # ปุ่มดึงรายชื่อหน่วยงานล่าสุดจากเว็บ CNTIWEB
+        self.btn_refresh_dept = ctk.CTkButton(
+            c2_head,
+            text="🔄 ดึงรายชื่อหน่วยงานล่าสุดจากเว็บ",
+            font=self.font_sm,
+            height=34,
+            width=225,
+            fg_color=("#E0F2FE", "#075985"),
+            hover_color=("#BAE6FD", "#0369A1"),
+            text_color=self.color_primary,
+            border_width=1,
+            border_color=("#38BDF8", "#0284C7"),
+            corner_radius=6,
+            command=self._refresh_departments_from_web
+        )
+        self.btn_refresh_dept.pack(side="right")
+        
         c2_grid = ctk.CTkFrame(card_period, fg_color="transparent")
-        c2_grid.pack(fill="x", padx=16, pady=(0, 12))
+        c2_grid.pack(fill="x", padx=16, pady=(0, 10))
         c2_grid.grid_columnconfigure(0, weight=2)
         c2_grid.grid_columnconfigure(1, weight=1)
         c2_grid.grid_columnconfigure(2, weight=1)
@@ -280,13 +286,10 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         lbl_d = ctk.CTkLabel(col_dept, text="หน่วยงาน / โครงการ (Department)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
         lbl_d.pack(anchor="w", pady=(0, 4))
         
-        self.dept_options = [
-            "BU20-Pineapple Data Center (11856) [1856]",
-            "BU20-Coconut 1 (11867) [1867]",
-            "BU20-Marvel Project (11845) [1845]",
-            "ฝ่ายก่อสร้าง (40) [40]",
-            "ฝ่ายก่อสร้าง ( 40 - Operation ) [40]"
-        ]
+        self.dept_options = [d["name"] for d in DEFAULT_DEPARTMENTS]
+        # Match option automatically based on Excel detected dept/project
+        initial_dept = match_department_option(self.dept_options, self.detected_dept_code, self.detected_project_name)
+        
         self.combo_dept = ctk.CTkComboBox(
             col_dept,
             values=self.dept_options,
@@ -297,7 +300,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             border_color=self.color_border
         )
         self.combo_dept.pack(fill="x")
-        self.combo_dept.set(self.dept_options[0])
+        self.combo_dept.set(initial_dept)
         
         # Year
         col_yr = ctk.CTkFrame(c2_grid, fg_color="transparent")
@@ -334,14 +337,27 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         self.ent_d2.pack(fill="x")
         self.ent_d2.insert(0, self.detected_end_date)
         
-        lbl_tip = ctk.CTkLabel(
-            card_period,
-            text=f"💡 ตรวจจับช่วงเวลางวดงานจากชีทใน STAFF TIME อัตโนมัติ: {self.detected_start_date} ถึง {self.detected_end_date}",
+        # กล่องแจ้งสถานะการตรวจพบค่างวดงานจาก Excel อัตโนมัติ (ไม่ต้องกดปุ่มดึงข้อมูลใด ๆ)
+        if self.is_excel_detected:
+            badge_text = f"🎯 ตรวจพบจาก Excel อัตโนมัติ: โครงการ {self.detected_project_name or self.detected_dept_code} (รหัส: {self.detected_dept_code}) | งวด {self.detected_start_date} ถึง {self.detected_end_date}"
+            badge_fg = ("#DCFCE7", "#14532D")
+            badge_tc = self.color_emerald
+        else:
+            badge_text = f"💡 ใช้ค่าเริ่มต้นมาตรฐาน: {self.detected_start_date} ถึง {self.detected_end_date} (แนะนำให้เลือกไฟล์ STAFF TIME ในหน้าหลักเพื่อตรวจจับอัตโนมัติ)"
+            badge_fg = ("#F1F5F9", "#1E293B")
+            badge_tc = self.color_text_muted
+
+        self.box_auto_badge = ctk.CTkFrame(card_period, fg_color=badge_fg, corner_radius=8, height=36)
+        self.box_auto_badge.pack(fill="x", padx=16, pady=(0, 8))
+        self.box_auto_badge.pack_propagate(False)
+        self.lbl_auto_badge = ctk.CTkLabel(
+            self.box_auto_badge,
+            text=badge_text,
             font=self.font_sm,
-            text_color=self.color_primary,
+            text_color=badge_tc,
             anchor="w"
         )
-        lbl_tip.pack(anchor="w", padx=16, pady=(0, 2))
+        self.lbl_auto_badge.pack(fill="both", expand=True, padx=12)
 
         lbl_rule_dept = ctk.CTkLabel(
             card_period,
@@ -523,6 +539,73 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             self.ent_pass.configure(show="*")
             self.btn_eye.configure(text="👁️")
 
+    def _refresh_departments_from_web(self):
+        """User clicked refresh departments button."""
+        username = self.ent_user.get().strip()
+        password = self.ent_pass.get()
+        if not username or not password:
+            self.lbl_live_status.configure(text="⚠️ กรุณากรอกรหัสพนักงานและรหัสผ่านก่อนกดดึงรายชื่อหน่วยงาน", text_color=self.color_danger)
+            return
+
+        self.btn_refresh_dept.configure(state="disabled", text="🔄 กำลังดึงรายชื่อ...")
+        self.lbl_live_status.configure(text="🔄 กำลังเชื่อมต่อ CNTIWEB เพื่อดึงรายชื่อหน่วยงานล่าสุด...", text_color=self.color_primary)
+        threading.Thread(target=self._worker_refresh_departments, args=(username, password), daemon=True).start()
+
+    def _worker_refresh_departments(self, username, password):
+        """Background worker to fetch live department list from CNTIWEB."""
+        try:
+            session = create_session()
+            ok_login, msg_login = login_cntiweb(session, username, password)
+            if not ok_login:
+                def _err():
+                    self.btn_refresh_dept.configure(state="normal", text="🔄 ดึงรายชื่อหน่วยงานล่าสุดจากเว็บ")
+                    self.lbl_live_status.configure(text=f"❌ เข้าสู่ระบบไม่สำเร็จ: {msg_login}", text_color=self.color_danger)
+                self.after(0, _err)
+                return
+
+            live_depts = fetch_department_list(session)
+            def _ok():
+                self.btn_refresh_dept.configure(state="normal", text="🔄 ดึงรายชื่อหน่วยงานล่าสุดจากเว็บ")
+                self._update_dept_dropdown(live_depts)
+                self.lbl_live_status.configure(
+                    text=f"✅ อัปเดตรายชื่อหน่วยงานล่าสุดจากเว็บสำเร็จ ({len(live_depts)} หน่วยงาน) เลือกให้ตรงกับ Excel อัตโนมัติ",
+                    text_color=self.color_emerald
+                )
+            self.after(0, _ok)
+        except Exception as e:
+            def _fail():
+                self.btn_refresh_dept.configure(state="normal", text="🔄 ดึงรายชื่อหน่วยงานล่าสุดจากเว็บ")
+                self.lbl_live_status.configure(text=f"⚠️ ดึงรายชื่อหน่วยงานล้มเหลว: {str(e)}", text_color=self.color_warning)
+            self.after(0, _fail)
+
+    def _auto_fetch_departments_on_init(self):
+        """Silently fetch live departments on dialog open if credentials exist."""
+        username = self.saved_creds.get("username", "").strip()
+        password = self.saved_creds.get("password", "")
+        if not username or not password:
+            return
+        try:
+            session = create_session()
+            ok, _ = login_cntiweb(session, username, password, timeout=10)
+            if ok:
+                live_depts = fetch_department_list(session, timeout=10)
+                if live_depts:
+                    self.after(0, lambda: self._update_dept_dropdown(live_depts))
+        except Exception:
+            pass
+
+    def _update_dept_dropdown(self, depts):
+        """Update combobox with live departments and re-match to Excel."""
+        if not depts:
+            return
+        self.dept_options = [d["name"] for d in depts]
+        self.combo_dept.configure(values=self.dept_options)
+        
+        # Match to Excel detected code or project name
+        matched_opt = match_department_option(self.dept_options, self.detected_dept_code, self.detected_project_name)
+        if matched_opt:
+            self.combo_dept.set(matched_opt)
+
     def _extract_dept_code(self):
         """Extract dept code from selected combo value or text entry, normalizing 11856/11210 -> 1856/1210."""
         val = self.combo_dept.get().strip()
@@ -568,6 +651,14 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
                 self._update_status(f"❌ เข้าสู่ระบบล้มเหลว: {msg_login}", 0.0, self.color_danger)
                 self._finish_sync(success=False)
                 return
+
+            # ทำงานอัตโนมัติตอนล็อกอิน: อัปเดตรายชื่อหน่วยงานล่าสุดสดจากเซิร์ฟเวอร์
+            try:
+                live_depts = fetch_department_list(session, timeout=10)
+                if live_depts:
+                    self.after(0, lambda: self._update_dept_dropdown(live_depts))
+            except Exception:
+                pass
 
             self._update_status("✅ [2/4] เข้าสู่ระบบสำเร็จ กำลังดึงข้อมูลจากระบบ...", 0.35, self.color_emerald)
             time.sleep(0.3)

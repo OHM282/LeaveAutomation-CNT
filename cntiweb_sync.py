@@ -5,12 +5,15 @@ Version: 1.4.0
 """
 
 import os
+import io
+import zipfile
 import json
 import re
 from datetime import datetime, date
 import requests
 import urllib3
 import pandas as pd
+import openpyxl
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -55,6 +58,174 @@ def normalize_dept_code(raw_code):
     if len(s) == 5 and s.startswith('1'):
         return s[1:]
     return s
+
+
+def convert_year_to_ce(y):
+    """
+    แปลงปีเป็น ค.ศ. 4 หลัก รองรับทั้งปี พ.ศ. และ ค.ศ. (ทั้ง 2 หลัก และ 4 หลัก)
+    """
+    if y >= 2500:
+        return y - 543
+    if 40 <= y < 100:
+        return 2500 + y - 543
+    if y < 40:
+        return 2000 + y
+    return y
+
+
+def load_wb_safe(filepath, data_only=True):
+    """Load openpyxl workbook safely with automatic styling repair."""
+    try:
+        with open(filepath, 'rb') as f:
+            raw = f.read()
+        if raw[:4] == b'PK\x03\x04':
+            zin = zipfile.ZipFile(io.BytesIO(raw), 'r')
+            zout = io.BytesIO()
+            with zipfile.ZipFile(zout, 'w') as zf:
+                for item in zin.infolist():
+                    b = zin.read(item.filename)
+                    if item.filename == 'xl/styles.xml':
+                        b = b.decode('utf-8', errors='ignore').replace('<fill/>', '<fill><patternFill patternType="gray125"/></fill>').encode('utf-8')
+                    zf.writestr(item, b)
+            zout.seek(0)
+            return openpyxl.load_workbook(zout, data_only=data_only)
+    except Exception:
+        pass
+    return openpyxl.load_workbook(filepath, data_only=data_only)
+
+
+def extract_project_info_from_staff_time(filepath):
+    """
+    ตรวจจับชื่อโครงการ รหัสหน่วยงาน (แปลงเป็น 4 หลัก) และช่วงเวลางวดงาน
+    จากไฟล์ STAFF TIME โดยอัตโนมัติ (อ่านจาก Row 4, Row 5 และชื่อชีท)
+    
+    คืนค่าเป็น dict:
+        'project_name': str,
+        'dept_code': str,
+        'year': str,
+        'start_date': str (YYYY-MM-DD),
+        'end_date': str (YYYY-MM-DD),
+        'detected': bool
+    """
+    now = datetime.now()
+    year_now = str(now.year)
+    result = {
+        'project_name': '',
+        'dept_code': '1856',
+        'year': year_now,
+        'start_date': f"{year_now}-11-01",
+        'end_date': f"{year_now}-11-14",
+        'detected': False
+    }
+    
+    if not filepath or not os.path.exists(filepath):
+        return result
+
+    try:
+        wb = load_wb_safe(filepath, data_only=True)
+        detected_dates = []
+
+        # 1. ตรวจสอบชื่อชีทรายวันทั้งหมด เช่น 25.10.26
+        for name in wb.sheetnames:
+            m = re.match(r'^(\d{1,2})[\.\-](\d{1,2})[\.\-](\d{2,4})$', name.strip())
+            if m:
+                d, mo, y_raw = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                y = convert_year_to_ce(y_raw)
+                try:
+                    detected_dates.append(date(y, mo, d))
+                except Exception:
+                    pass
+
+        if detected_dates:
+            detected_dates.sort()
+            result['start_date'] = detected_dates[0].strftime('%Y-%m-%d')
+            result['end_date'] = detected_dates[-1].strftime('%Y-%m-%d')
+            result['year'] = str(detected_dates[0].year)
+            result['detected'] = True
+
+        # 2. ตรวจสอบชีทแรก (สรุปภาพรวม เช่น WK.3-4-5.1856)
+        if wb.sheetnames:
+            first_sheet = wb.sheetnames[0]
+            # ดึงรหัสจากชื่อชีท เช่น WK.3-4-5.1856
+            m_s = re.search(r'(\d{4,5})', first_sheet)
+            if m_s:
+                result['dept_code'] = normalize_dept_code(m_s.group(1))
+                result['detected'] = True
+
+            ws = wb[first_sheet]
+            # สแกนเฉพาะส่วนหัวตารางแถว 1-6 เท่านั้น เพื่อไม่ให้ชนกับชื่อตำแหน่งพนักงาน (เช่น ผู้จัดการโครงการ ในแถว 10+)
+            for r in range(1, 7):
+                row_vals = [str(ws.cell(r, c).value or '') for c in range(1, 26)]
+                row_str = ' '.join(row_vals).strip()
+                if not row_str:
+                    continue
+
+                # แถวโครงการ/หน่วยงาน (Row 4 เช่น 'โครงการหน่วยงาน : CN.11856 Pineapple Data Center')
+                if ('โครงการ' in row_str or 'หน่วยงาน' in row_str or 'cn.' in row_str.lower()) and not result['project_name']:
+                    m_cn = re.search(r'CN\.?\s*(\d+)\s+(.*)', row_str, re.IGNORECASE)
+                    if m_cn:
+                        result['dept_code'] = normalize_dept_code(m_cn.group(1))
+                        clean_name = m_cn.group(2).strip()
+                        clean_name = re.sub(r'งวด.*|ประจำเดือน.*', '', clean_name).strip()
+                        if clean_name:
+                            result['project_name'] = clean_name
+                            result['detected'] = True
+                    else:
+                        m_d = re.findall(r'\b\d{4,5}\b', row_str)
+                        if m_d:
+                            result['dept_code'] = normalize_dept_code(m_d[0])
+                        clean_p = re.sub(r'โครงการหน่วยงาน|โครงการ|หน่วยงาน|CN\.?\d+|[:：\-\(\)]', ' ', row_str, flags=re.IGNORECASE)
+                        clean_p = re.sub(r'\s+', ' ', clean_p).strip()
+                        if clean_p and len(clean_p) > 2:
+                            result['project_name'] = clean_p
+                            result['detected'] = True
+
+                # แถวช่วงเวลางวดงาน (Row 5 เช่น 'งวดประจำวันที่ 25/10/2026 - 14/11/2026')
+                if 'งวด' in row_str or 'ประจำวันที่' in row_str:
+                    d_matches = re.findall(r'(\d{1,2})/(\d{1,2})/(\d{4})', row_str)
+                    if len(d_matches) >= 2:
+                        d1_d, d1_m, d1_y = int(d_matches[0][0]), int(d_matches[0][1]), int(d_matches[0][2])
+                        d2_d, d2_m, d2_y = int(d_matches[1][0]), int(d_matches[1][1]), int(d_matches[1][2])
+                        d1_y = convert_year_to_ce(d1_y)
+                        d2_y = convert_year_to_ce(d2_y)
+                        result['start_date'] = f'{d1_y:04d}-{d1_m:02d}-{d1_d:02d}'
+                        result['end_date'] = f'{d2_y:04d}-{d2_m:02d}-{d2_d:02d}'
+                        result['year'] = str(d1_y)
+                        result['detected'] = True
+        wb.close()
+    except Exception:
+        pass
+
+    return result
+
+
+def match_department_option(options_list, dept_code, project_name=""):
+    """
+    จับคู่ตัวเลือกใน Dropdown ของหน่วยงานให้ตรงกับรหัสหรือชื่อโครงการที่ตรวจพบจาก Excel
+    """
+    if not options_list:
+        return ""
+    norm_target = normalize_dept_code(dept_code) if dept_code else ""
+
+    # 1. จับคู่จากรหัสที่แปลงตรงกัน เช่น 1856
+    if norm_target:
+        for opt in options_list:
+            if normalize_dept_code(opt) == norm_target:
+                return opt
+        for opt in options_list:
+            if norm_target in opt or (dept_code and dept_code in opt):
+                return opt
+
+    # 2. จับคู่จากคำสำคัญในชื่อโครงการ เช่น Pineapple
+    if project_name:
+        clean_words = re.sub(r'[^\w\s]', ' ', project_name).split()
+        for w in clean_words:
+            if len(w) >= 4 and not w.isdigit():
+                for opt in options_list:
+                    if w.lower() in opt.lower():
+                        return opt
+
+    return options_list[0]
 
 
 def load_saved_credentials(filepath=DEFAULT_CONFIG_PATH):
