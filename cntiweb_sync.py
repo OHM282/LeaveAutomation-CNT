@@ -29,6 +29,34 @@ DEFAULT_DEPARTMENTS = [
 ]
 
 
+def normalize_dept_code(raw_code):
+    """
+    แปลงรหัสหน่วยงานให้ถูกต้องตามกฎของ CNTIWEB:
+    กฎบริษัท: 'ค้นหาแบบรหัสหน่วยงาน ตย. เช่น 11210 ให้ใส่ 1210'
+    - ถ้ารหัสเป็นตัวเลข 5 หลักที่ขึ้นต้นด้วย 1 (เช่น 11856, 11210, 11867) -> ตัดเลข 1 ตัวแรกออกเหลือ 4 หลัก (1856, 1210, 1867)
+    - ถ้ารหัสอยู่ในวงเล็บ [1856] หรือ (11856) -> ดึงเฉพาะตัวเลขและแปลงตามกฎ
+    - ถ้ารหัสเป็น 2-4 หลักอยู่แล้ว (เช่น 40, 1856, 1210) -> คงเดิมไว้
+    """
+    if not raw_code:
+        return "1856"
+    s = str(raw_code).strip()
+    m_bracket = re.search(r'\[(\d+)\]', s)
+    if m_bracket:
+        s = m_bracket.group(1)
+    else:
+        m_paren = re.search(r'\((\d+)\)', s)
+        if m_paren:
+            s = m_paren.group(1)
+        else:
+            m_digits = re.findall(r'\d+', s)
+            if m_digits:
+                s = m_digits[0]
+                
+    if len(s) == 5 and s.startswith('1'):
+        return s[1:]
+    return s
+
+
 def load_saved_credentials(filepath=DEFAULT_CONFIG_PATH):
     """Load saved user credentials from local JSON config."""
     try:
@@ -177,7 +205,8 @@ def fetch_leave_data_from_cntiweb(session, year, dept_code, timeout=60):
     Fetch approved leave data for specified year and department code.
     Returns (success: bool, df: DataFrame, total_rows: int, message: str)
     """
-    url = f"{LEAVE_URL}?year={year}&dept={dept_code}&st=2"
+    norm_dept = normalize_dept_code(dept_code)
+    url = f"{LEAVE_URL}?year={year}&dept={norm_dept}&st=2"
     try:
         res = session.get(url, timeout=timeout, verify=False)
         if res.status_code != 200:
@@ -200,7 +229,8 @@ def fetch_attendance_data_from_cntiweb(session, dept_code, start_date_str, end_d
     Fetch attendance confirmation requests for specified department and date range.
     Returns (success: bool, df: DataFrame, total_rows: int, message: str)
     """
-    url = f"{ATTENDANCE_URL}?type=4&name={dept_code}&date1={start_date_str}&date2={end_date_str}"
+    norm_dept = normalize_dept_code(dept_code)
+    url = f"{ATTENDANCE_URL}?type=4&name={norm_dept}&date1={start_date_str}&date2={end_date_str}"
     try:
         res = session.get(url, timeout=timeout, verify=False)
         if res.status_code != 200:

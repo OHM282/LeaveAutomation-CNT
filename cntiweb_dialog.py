@@ -22,6 +22,7 @@ from cntiweb_sync import (
     load_saved_credentials,
     save_credentials,
     fetch_department_list,
+    normalize_dept_code,
     DEFAULT_DEPARTMENTS
 )
 
@@ -340,7 +341,16 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             text_color=self.color_primary,
             anchor="w"
         )
-        lbl_tip.pack(anchor="w", padx=16, pady=(0, 12))
+        lbl_tip.pack(anchor="w", padx=16, pady=(0, 2))
+
+        lbl_rule_dept = ctk.CTkLabel(
+            card_period,
+            text="📌 กฎระบบบริษัท: ค้นหารหัสหน่วยงาน 5 หลัก เช่น 11856 หรือ 11210 ระบบจะแปลงเป็น 1856 / 1210 ให้อัตโนมัติ",
+            font=self.font_sm,
+            text_color=self.color_warning,
+            anchor="w"
+        )
+        lbl_rule_dept.pack(anchor="w", padx=16, pady=(0, 12))
 
         # ==============================================================
         # BENTO CARD 3: ตัวเลือกรายการข้อมูลที่ต้องการซิงค์ (Sync Targets)
@@ -514,23 +524,9 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             self.btn_eye.configure(text="👁️")
 
     def _extract_dept_code(self):
-        """Extract dept code from selected combo value or text entry."""
+        """Extract dept code from selected combo value or text entry, normalizing 11856/11210 -> 1856/1210."""
         val = self.combo_dept.get().strip()
-        m = re.search(r'\[(\d+)\]', val)
-        if m:
-            return m.group(1)
-        m2 = re.search(r'\((\d+)\)', val)
-        if m2:
-            code = m2.group(1)
-            # if 11856 -> map to 1856
-            if code.startswith("11") and len(code) == 5:
-                return code[1:]
-            return code
-        # numeric only
-        digits = re.findall(r'\d+', val)
-        if digits:
-            return digits[0]
-        return "1856"
+        return normalize_dept_code(val)
 
     def _start_sync_thread(self):
         """Validate inputs and launch sync in background thread."""
