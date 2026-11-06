@@ -58,9 +58,10 @@ from openpyxl.utils import get_column_letter
 import pandas as pd
 from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
+from cntiweb_dialog import CNTIWEBSyncDialog
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 
 # -------------------------------------------------------------
@@ -4579,7 +4580,7 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
-        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.3.0")
+        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.0")
         center_window(self, 1180, 860, parent)
         self.minsize(1040, 720)
 
@@ -5981,7 +5982,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            width=78,
+            width=70,
             height=38,
             corner_radius=6,
             command=self.open_manual
@@ -5995,7 +5996,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            width=98,
+            width=90,
             height=38,
             corner_radius=6,
             command=self.open_fingerprint_importer
@@ -6009,7 +6010,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            width=78,
+            width=68,
             height=38,
             corner_radius=6,
             command=self.open_analytics
@@ -6023,7 +6024,7 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_warning,
-            width=118,
+            width=106,
             height=38,
             corner_radius=6,
             command=self.open_anomaly_dialog
@@ -6037,12 +6038,26 @@ class ModernCustomTkinterApp:
             fg_color="transparent",
             hover_color=self.color_card_bg,
             text_color=self.color_text_primary,
-            width=108,
+            width=96,
             height=38,
             corner_radius=6,
             command=self.open_inspector
         )
         btn_inspector.pack(side="left", padx=2, pady=2)
+
+        btn_cntiweb = ctk.CTkButton(
+            nav_segmented,
+            text="☁️ CNTIWEB",
+            font=self.font_sm,
+            fg_color="transparent",
+            hover_color=self.color_card_bg,
+            text_color=self.color_emerald,
+            width=96,
+            height=38,
+            corner_radius=6,
+            command=self.open_cntiweb_sync_dialog
+        )
+        btn_cntiweb.pack(side="left", padx=2, pady=2)
 
         # 1.3 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
         utility_box = ctk.CTkFrame(header_frame, fg_color="transparent")
@@ -6106,6 +6121,7 @@ class ModernCustomTkinterApp:
         add_tooltip(btn_analytics, "เปิดหน้าต่างวิเคราะห์สถิติภาพรวม การมาทำงานและประเภทการลาทั้งหมด")
         add_tooltip(btn_anomaly, "เปิดระบบวิเคราะห์เวลาผิดปกติ (ขาดสแกนขาเดียว / ไม่พบสแกนและไม่ลา)")
         add_tooltip(btn_inspector, "เปิดระบบตรวจสอบประวัติเวลาทำงานและข้อมูลย้อนหลังรายบุคคล")
+        add_tooltip(btn_cntiweb, "ซิงค์ข้อมูลวันลาอนุมัติและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
         add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดจาก GitHub")
         add_tooltip(self.seg_theme, "สลับโหมดการแสดงผล (ระบบ Windows • สว่าง Light • มืด Dark)")
         add_tooltip(self.seg_font, "ปรับขนาดตัวอักษรทั้งโปรแกรม (100% ปกติ | 115% กลาง | 125% ใหญ่พิเศษเพื่อความสบายตา)")
@@ -6254,6 +6270,61 @@ class ModernCustomTkinterApp:
         )
         self.card_sources.pack(fill="x", padx=12, pady=(0, 10))
         self.card_sources.grid_columnconfigure(0, weight=1)
+
+        # Bento Cloud Sync Banner (v1.4.0)
+        self.box_cloud_sync = ctk.CTkFrame(
+            self.card_sources,
+            fg_color=("#F0FDF4", "#0D281E"),
+            border_width=1,
+            border_color=("#86EFAC", "#1E6545"),
+            corner_radius=10
+        )
+        self.box_cloud_sync.pack(fill="x", padx=12, pady=(10, 6))
+
+        cloud_head = ctk.CTkFrame(self.box_cloud_sync, fg_color="transparent")
+        cloud_head.pack(fill="x", padx=12, pady=(10, 2))
+
+        lbl_cloud_badge = ctk.CTkLabel(
+            cloud_head,
+            text="☁️ CLOUD SYNC",
+            font=self.font_sm,
+            fg_color=("#DCFCE7", "#14532D"),
+            text_color=self.color_emerald,
+            corner_radius=6,
+            height=24,
+            padx=8
+        )
+        lbl_cloud_badge.pack(side="left", padx=(0, 8))
+
+        lbl_cloud_title = ctk.CTkLabel(
+            cloud_head,
+            text="ซิงค์ข้อมูลจาก CNTIWEB อัตโนมัติ",
+            font=self.font_btn,
+            text_color=self.color_text_primary
+        )
+        lbl_cloud_title.pack(side="left")
+
+        lbl_cloud_sub = ctk.CTkLabel(
+            self.box_cloud_sync,
+            text="ดึงวันลาอนุมัติและใบแจ้งเวลาจากระบบบริษัทโดยตรง ไม่ต้องดาวน์โหลดไฟล์ Excel เอง",
+            font=ctk.CTkFont(family=self.font_family, size=12),
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        lbl_cloud_sub.pack(anchor="w", padx=12, pady=(0, 8))
+
+        btn_cloud_sync = ctk.CTkButton(
+            self.box_cloud_sync,
+            text="⚡ เชื่อมต่อและดึงข้อมูลจาก CNTIWEB (1-Click Sync)",
+            font=self.font_btn,
+            fg_color=self.color_emerald,
+            hover_color=self.color_emerald_hover,
+            height=42,
+            corner_radius=8,
+            command=self.open_cntiweb_sync_dialog
+        )
+        btn_cloud_sync.pack(fill="x", padx=12, pady=(0, 10))
+        add_tooltip(btn_cloud_sync, "คลิกเพื่อเปิดหน้าต่างซิงค์ข้อมูลวันลาและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
 
         # 2.1 วันลาอนุมัติ Subcontainer
         self.box_leave = ctk.CTkFrame(self.card_sources, fg_color="transparent")
@@ -7373,6 +7444,31 @@ class ModernCustomTkinterApp:
             col_config=col_cfg,
             icon_path=self.icon_path,
             on_success_callback=_on_success
+        )
+
+    def open_cntiweb_sync_dialog(self):
+        """เปิดหน้าต่างระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync)"""
+        main_file = self.txt_main.get().strip()
+        
+        def _on_sync_done(leave_p, att_p):
+            self.log("=" * 68, "SUCCESS")
+            self.log("☁️ ซิงค์ข้อมูลจากระบบ CNTIWEB เสร็จสมบูรณ์!", "SUCCESS")
+            if leave_p:
+                self.log(f"  • ไฟล์วันลาอนุมัติ: {os.path.basename(leave_p)}", "SUCCESS")
+            if att_p:
+                self.log(f"  • ไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(att_p)}", "SUCCESS")
+            self.log("  • สถานะ: ข้อมูลถูกนำเข้าและพร้อมประมวลผลทันที", "SUCCESS")
+            self.log("=" * 68, "SUCCESS")
+            self.show_toast("ซิงค์ข้อมูล CNTIWEB สำเร็จครบถ้วน!", "success")
+            self.update_workflow_stepper()
+            self._refresh_file_ui()
+            
+        CNTIWEBSyncDialog(
+            parent=self.root,
+            app=self,
+            main_file=main_file if (main_file and os.path.exists(main_file)) else None,
+            icon_path=self.icon_path,
+            on_success_callback=_on_sync_done
         )
 
     def open_inspector(self):

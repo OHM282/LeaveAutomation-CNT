@@ -1,0 +1,684 @@
+"""
+CNTIWEB Universal Cloud Sync Dialog for CNT STAFF TIME Automation Suite
+Author: คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK)
+Version: 1.4.0
+"""
+
+import os
+import sys
+import re
+import threading
+import time
+from datetime import datetime, date
+import customtkinter as ctk
+import openpyxl
+
+from cntiweb_sync import (
+    create_session,
+    login_cntiweb,
+    fetch_leave_data_from_cntiweb,
+    fetch_attendance_data_from_cntiweb,
+    export_dataframe_to_excel,
+    load_saved_credentials,
+    save_credentials,
+    fetch_department_list,
+    DEFAULT_DEPARTMENTS
+)
+
+class CNTIWEBSyncDialog(ctk.CTkToplevel):
+    def __init__(self, parent, app=None, main_file=None, icon_path=None, on_success_callback=None):
+        super().__init__(parent)
+        self.parent = parent
+        self.app = app or parent
+        self.main_file = main_file
+        self.on_success_callback = on_success_callback
+        
+        # UI Constants & Fonts from parent or app
+        self.font_family = getattr(self.app, "font_family", "Segoe UI")
+        self.font_family_bold = getattr(self.app, "font_family_bold", "Segoe UI")
+        
+        # Colors
+        self.color_primary = getattr(self.app, "color_primary", "#0284C7")
+        self.color_primary_hover = getattr(self.app, "color_primary_hover", "#0369A1")
+        self.color_emerald = getattr(self.app, "color_emerald", "#059669")
+        self.color_emerald_hover = getattr(self.app, "color_emerald_hover", "#047857")
+        self.color_card_bg = getattr(self.app, "color_card_bg", ("#FFFFFF", "#1E293B"))
+        self.color_subtle_surface = getattr(self.app, "color_subtle_surface", ("#F8FAFC", "#0F172A"))
+        self.color_border = getattr(self.app, "color_border", ("#E2E8F0", "#334155"))
+        self.color_text_primary = getattr(self.app, "color_text_primary", ("#0F172A", "#F8FAFC"))
+        self.color_text_muted = getattr(self.app, "color_text_muted", ("#64748B", "#94A3B8"))
+        self.color_warning = getattr(self.app, "color_warning", "#D97706")
+        self.color_danger = getattr(self.app, "color_danger", "#DC2626")
+        
+        # Fonts (Senior-friendly 3x readable typography)
+        self.font_title = ctk.CTkFont(family=self.font_family_bold, size=19, weight="bold")
+        self.font_section = ctk.CTkFont(family=self.font_family_bold, size=15, weight="bold")
+        self.font_body_bold = ctk.CTkFont(family=self.font_family_bold, size=13, weight="bold")
+        self.font_body = ctk.CTkFont(family=self.font_family, size=13)
+        self.font_sm = ctk.CTkFont(family=self.font_family, size=12)
+        self.font_kpi_val = ctk.CTkFont(family=self.font_family_bold, size=22, weight="bold")
+        self.font_kpi_lbl = ctk.CTkFont(family=self.font_family, size=12)
+        
+        self.title("☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync) - v1.4.0")
+        
+        # Center window
+        w, h = 1020, 840
+        self.geometry(f"{w}x{h}")
+        self.minsize(920, 720)
+        
+        # Position centered relative to parent
+        try:
+            self.update_idletasks()
+            pw = parent.winfo_width()
+            ph = parent.winfo_height()
+            px = parent.winfo_rootx()
+            py = parent.winfo_rooty()
+            x = px + max(0, (pw - w) // 2)
+            y = py + max(0, (ph - h) // 2)
+            self.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+            
+        if icon_path and os.path.exists(icon_path):
+            try:
+                self.iconbitmap(icon_path)
+            except Exception:
+                pass
+
+        # Data states
+        self.saved_creds = load_saved_credentials()
+        self.is_syncing = False
+        self.show_password = False
+        self.downloaded_leave_path = None
+        self.downloaded_att_path = None
+        self.leave_count = 0
+        self.att_count = 0
+        
+        # Auto-detect period from main file
+        self.detected_year, self.detected_start_date, self.detected_end_date = self._auto_detect_period()
+
+        self.setup_ui()
+        
+        # Apply Windows titlebar theme if supported
+        try:
+            from app import apply_windows_titlebar_theme
+            apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        except Exception:
+            pass
+            
+        self.grab_set()
+        self.focus_force()
+
+    def _auto_detect_period(self):
+        """Auto detect year and date range from the loaded STAFF TIME workbook."""
+        year_str = str(datetime.now().year)
+        start_str = f"{year_str}-11-01"
+        end_str = f"{year_str}-11-14"
+        
+        if self.main_file and os.path.exists(self.main_file):
+            try:
+                from app import map_workbook_sheets
+                wb = openpyxl.load_workbook(self.main_file, read_only=True, data_only=True)
+                sheet_date_map = map_workbook_sheets(wb)
+                wb.close()
+                if sheet_date_map:
+                    all_dates = sorted(sheet_date_map.keys())
+                    min_d = all_dates[0]
+                    max_d = all_dates[-1]
+                    year_str = str(min_d.year)
+                    start_str = min_d.strftime("%Y-%m-%d")
+                    end_str = max_d.strftime("%Y-%m-%d")
+            except Exception:
+                pass
+        return year_str, start_str, end_str
+
+    def setup_ui(self):
+        # 1. Header Hero Banner
+        header = ctk.CTkFrame(self, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=0, height=88)
+        header.pack(fill="x")
+        
+        head_inner = ctk.CTkFrame(header, fg_color="transparent")
+        head_inner.pack(fill="both", expand=True, padx=24, pady=12)
+        
+        # Left title & subtitle
+        title_box = ctk.CTkFrame(head_inner, fg_color="transparent")
+        title_box.pack(side="left", fill="y", anchor="w")
+        
+        lbl_h_title = ctk.CTkLabel(
+            title_box,
+            text="⚡ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB (Universal 1-Click Sync)",
+            font=self.font_title,
+            text_color=self.color_text_primary,
+            anchor="w"
+        )
+        lbl_h_title.pack(anchor="w")
+        
+        lbl_h_sub = ctk.CTkLabel(
+            title_box,
+            text="เชื่อมต่อระบบภายในบริษัท Christiani & Nielsen (Thai) ดึงวันลาอนุมัติและใบแจ้งเวลาตรงเข้าสู่ระบบ",
+            font=self.font_body,
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        lbl_h_sub.pack(anchor="w", pady=(2, 0))
+        
+        # Right Badge
+        badge_box = ctk.CTkFrame(head_inner, fg_color="transparent")
+        badge_box.pack(side="right", anchor="e")
+        badge_v = ctk.CTkLabel(
+            badge_box,
+            text="v1.4.0 CLOUD",
+            font=self.font_body_bold,
+            fg_color=("#E0F2FE", "#075985"),
+            text_color=self.color_primary,
+            corner_radius=8,
+            padx=14,
+            pady=6
+        )
+        badge_v.pack(anchor="e")
+
+        # 2. Main Scrollable Container (Bento Grid)
+        scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=20, pady=(12, 10))
+        scroll.grid_columnconfigure(0, weight=1)
+        
+        # ==============================================================
+        # BENTO CARD 1: ข้อมูลความปลอดภัยและการเชื่อมต่อ (CNTIWEB Auth)
+        # ==============================================================
+        card_auth = ctk.CTkFrame(scroll, fg_color=self.color_card_bg, border_width=1, border_color=self.color_border, corner_radius=12)
+        card_auth.pack(fill="x", pady=(0, 12))
+        
+        c1_head = ctk.CTkFrame(card_auth, fg_color="transparent")
+        c1_head.pack(fill="x", padx=16, pady=(12, 8))
+        
+        lbl_c1_title = ctk.CTkLabel(c1_head, text="🔐 1. ข้อมูลการเข้าสู่ระบบ CNTIWEB (Authentication)", font=self.font_section, text_color=self.color_text_primary)
+        lbl_c1_title.pack(side="left")
+        
+        lbl_c1_net = ctk.CTkLabel(c1_head, text="🟢 พร้อมเชื่อมต่อเครือข่าย", font=self.font_sm, text_color=self.color_emerald)
+        lbl_c1_net.pack(side="right")
+        
+        # Inputs Row
+        c1_inputs = ctk.CTkFrame(card_auth, fg_color="transparent")
+        c1_inputs.pack(fill="x", padx=16, pady=(0, 12))
+        c1_inputs.grid_columnconfigure(0, weight=1)
+        c1_inputs.grid_columnconfigure(1, weight=1)
+        c1_inputs.grid_columnconfigure(2, weight=0)
+        
+        # Username
+        col_u = ctk.CTkFrame(c1_inputs, fg_color="transparent")
+        col_u.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        lbl_u = ctk.CTkLabel(col_u, text="รหัสพนักงาน (Username)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
+        lbl_u.pack(anchor="w", pady=(0, 4))
+        self.ent_user = ctk.CTkEntry(col_u, font=self.font_body, height=44, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_user.pack(fill="x")
+        self.ent_user.insert(0, self.saved_creds.get("username", "A04323"))
+        
+        # Password
+        col_p = ctk.CTkFrame(c1_inputs, fg_color="transparent")
+        col_p.grid(row=0, column=1, sticky="ew", padx=(10, 0))
+        lbl_p = ctk.CTkLabel(col_p, text="รหัสผ่าน (Password)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
+        lbl_p.pack(anchor="w", pady=(0, 4))
+        
+        pwd_box = ctk.CTkFrame(col_p, fg_color="transparent")
+        pwd_box.pack(fill="x")
+        pwd_box.grid_columnconfigure(0, weight=1)
+        pwd_box.grid_columnconfigure(1, weight=0)
+        
+        self.ent_pass = ctk.CTkEntry(pwd_box, font=self.font_body, height=44, show="*", corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_pass.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.ent_pass.insert(0, self.saved_creds.get("password", ""))
+        
+        self.btn_eye = ctk.CTkButton(
+            pwd_box,
+            text="👁️",
+            width=44,
+            height=44,
+            font=ctk.CTkFont(size=16),
+            fg_color=("#F1F5F9", "#334155"),
+            hover_color=("#E2E8F0", "#475569"),
+            text_color=self.color_text_primary,
+            corner_radius=8,
+            command=self._toggle_password_visibility
+        )
+        self.btn_eye.grid(row=0, column=1)
+        
+        # Remember checkbox
+        self.var_remember = ctk.BooleanVar(value=self.saved_creds.get("remember", True))
+        chk_rem = ctk.CTkCheckBox(
+            card_auth,
+            text="จดจำรหัสผ่านบนเครื่องนี้ (เข้ารหัสและบันทึกในเครื่องปลอดภัย)",
+            variable=self.var_remember,
+            font=self.font_body,
+            text_color=self.color_text_muted,
+            fg_color=self.color_primary,
+            hover_color=self.color_primary_hover
+        )
+        chk_rem.pack(anchor="w", padx=16, pady=(0, 12))
+
+        # ==============================================================
+        # BENTO CARD 2: ข้อมูลโครงการและช่วงเวลางวดงาน (Site & Period)
+        # ==============================================================
+        card_period = ctk.CTkFrame(scroll, fg_color=self.color_card_bg, border_width=1, border_color=self.color_border, corner_radius=12)
+        card_period.pack(fill="x", pady=(0, 12))
+        
+        c2_head = ctk.CTkFrame(card_period, fg_color="transparent")
+        c2_head.pack(fill="x", padx=16, pady=(12, 8))
+        lbl_c2_title = ctk.CTkLabel(c2_head, text="🏢 2. กำหนดหน่วยงานและช่วงเวลางวดงาน (Project & Period)", font=self.font_section, text_color=self.color_text_primary)
+        lbl_c2_title.pack(side="left")
+        
+        c2_grid = ctk.CTkFrame(card_period, fg_color="transparent")
+        c2_grid.pack(fill="x", padx=16, pady=(0, 12))
+        c2_grid.grid_columnconfigure(0, weight=2)
+        c2_grid.grid_columnconfigure(1, weight=1)
+        c2_grid.grid_columnconfigure(2, weight=1)
+        c2_grid.grid_columnconfigure(3, weight=1)
+        
+        # Dept Dropdown
+        col_dept = ctk.CTkFrame(c2_grid, fg_color="transparent")
+        col_dept.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        lbl_d = ctk.CTkLabel(col_dept, text="หน่วยงาน / โครงการ (Department)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
+        lbl_d.pack(anchor="w", pady=(0, 4))
+        
+        self.dept_options = [
+            "BU20-Pineapple Data Center (11856) [1856]",
+            "BU20-Coconut 1 (11867) [1867]",
+            "BU20-Marvel Project (11845) [1845]",
+            "ฝ่ายก่อสร้าง (40) [40]",
+            "ฝ่ายก่อสร้าง ( 40 - Operation ) [40]"
+        ]
+        self.combo_dept = ctk.CTkComboBox(
+            col_dept,
+            values=self.dept_options,
+            font=self.font_body,
+            height=44,
+            corner_radius=8,
+            border_width=1,
+            border_color=self.color_border
+        )
+        self.combo_dept.pack(fill="x")
+        self.combo_dept.set(self.dept_options[0])
+        
+        # Year
+        col_yr = ctk.CTkFrame(c2_grid, fg_color="transparent")
+        col_yr.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        lbl_y = ctk.CTkLabel(col_yr, text="ปี ค.ศ. (Year)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
+        lbl_y.pack(anchor="w", pady=(0, 4))
+        self.combo_year = ctk.CTkComboBox(
+            col_yr,
+            values=["2026", "2025", "2024", "2023"],
+            font=self.font_body,
+            height=44,
+            corner_radius=8,
+            border_width=1,
+            border_color=self.color_border
+        )
+        self.combo_year.pack(fill="x")
+        self.combo_year.set(self.detected_year)
+        
+        # Start Date
+        col_d1 = ctk.CTkFrame(c2_grid, fg_color="transparent")
+        col_d1.grid(row=0, column=2, sticky="ew", padx=(0, 10))
+        lbl_d1 = ctk.CTkLabel(col_d1, text="วันเริ่มต้น (Start)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
+        lbl_d1.pack(anchor="w", pady=(0, 4))
+        self.ent_d1 = ctk.CTkEntry(col_d1, font=self.font_body, height=44, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_d1.pack(fill="x")
+        self.ent_d1.insert(0, self.detected_start_date)
+        
+        # End Date
+        col_d2 = ctk.CTkFrame(c2_grid, fg_color="transparent")
+        col_d2.grid(row=0, column=3, sticky="ew")
+        lbl_d2 = ctk.CTkLabel(col_d2, text="วันสิ้นสุด (End)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
+        lbl_d2.pack(anchor="w", pady=(0, 4))
+        self.ent_d2 = ctk.CTkEntry(col_d2, font=self.font_body, height=44, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_d2.pack(fill="x")
+        self.ent_d2.insert(0, self.detected_end_date)
+        
+        lbl_tip = ctk.CTkLabel(
+            card_period,
+            text=f"💡 ตรวจจับช่วงเวลางวดงานจากชีทใน STAFF TIME อัตโนมัติ: {self.detected_start_date} ถึง {self.detected_end_date}",
+            font=self.font_sm,
+            text_color=self.color_primary,
+            anchor="w"
+        )
+        lbl_tip.pack(anchor="w", padx=16, pady=(0, 12))
+
+        # ==============================================================
+        # BENTO CARD 3: ตัวเลือกรายการข้อมูลที่ต้องการซิงค์ (Sync Targets)
+        # ==============================================================
+        card_targets = ctk.CTkFrame(scroll, fg_color=self.color_card_bg, border_width=1, border_color=self.color_border, corner_radius=12)
+        card_targets.pack(fill="x", pady=(0, 12))
+        
+        c3_head = ctk.CTkFrame(card_targets, fg_color="transparent")
+        c3_head.pack(fill="x", padx=16, pady=(12, 8))
+        lbl_c3_title = ctk.CTkLabel(c3_head, text="📦 3. ข้อมูลที่ต้องการดึงจาก CNTIWEB (Sync Targets)", font=self.font_section, text_color=self.color_text_primary)
+        lbl_c3_title.pack(side="left")
+        
+        c3_boxes = ctk.CTkFrame(card_targets, fg_color="transparent")
+        c3_boxes.pack(fill="x", padx=16, pady=(0, 12))
+        c3_boxes.grid_columnconfigure(0, weight=1)
+        c3_boxes.grid_columnconfigure(1, weight=1)
+        
+        # Checkbox Leave
+        self.var_sync_leave = ctk.BooleanVar(value=True)
+        box_l = ctk.CTkFrame(c3_boxes, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8)
+        box_l.grid(row=0, column=0, sticky="ew", padx=(0, 8), pady=4)
+        
+        chk_l = ctk.CTkCheckBox(
+            box_l,
+            text="📅 วันลาอนุมัติ (Online Leave System)",
+            variable=self.var_sync_leave,
+            font=self.font_body_bold,
+            text_color=self.color_text_primary,
+            fg_color=self.color_emerald,
+            hover_color=self.color_emerald_hover
+        )
+        chk_l.pack(anchor="w", padx=14, pady=(10, 2))
+        lbl_l_desc = ctk.CTkLabel(box_l, text="ดึงข้อมูลการลาทุกประเภทที่ได้รับการอนุมัติแล้ว (ลาป่วย, ลากิจ, พักร้อน ฯลฯ)", font=self.font_sm, text_color=self.color_text_muted, anchor="w")
+        lbl_l_desc.pack(anchor="w", padx=44, pady=(0, 10))
+        
+        # Checkbox Attendance
+        self.var_sync_att = ctk.BooleanVar(value=True)
+        box_a = ctk.CTkFrame(c3_boxes, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8)
+        box_a.grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=4)
+        
+        chk_a = ctk.CTkCheckBox(
+            box_a,
+            text="⏰ ใบแจ้งเวลาทำงาน / ลืมสแกน (Attendance Confirmation)",
+            variable=self.var_sync_att,
+            font=self.font_body_bold,
+            text_color=self.color_text_primary,
+            fg_color=self.color_primary,
+            hover_color=self.color_primary_hover
+        )
+        chk_a.pack(anchor="w", padx=14, pady=(10, 2))
+        lbl_a_desc = ctk.CTkLabel(box_a, text="ดึงรายการไปปฏิบัติงานนอกสถานที่ และแจ้งลืมสแกนเข้า-ออกที่อนุมัติแล้ว", font=self.font_sm, text_color=self.color_text_muted, anchor="w")
+        lbl_a_desc.pack(anchor="w", padx=44, pady=(0, 10))
+
+        # ==============================================================
+        # BENTO CARD 4: สถานะการประมวลผลสด และ KPI Cards
+        # ==============================================================
+        card_status = ctk.CTkFrame(scroll, fg_color=self.color_card_bg, border_width=1, border_color=self.color_border, corner_radius=12)
+        card_status.pack(fill="x", pady=(0, 6))
+        
+        c4_head = ctk.CTkFrame(card_status, fg_color="transparent")
+        c4_head.pack(fill="x", padx=16, pady=(12, 8))
+        lbl_c4_title = ctk.CTkLabel(c4_head, text="📊 4. สถานะและสรุปผลการซิงค์ (Live Sync Status & KPI)", font=self.font_section, text_color=self.color_text_primary)
+        lbl_c4_title.pack(side="left")
+        
+        # KPI Row
+        kpi_row = ctk.CTkFrame(card_status, fg_color="transparent")
+        kpi_row.pack(fill="x", padx=16, pady=(0, 12))
+        kpi_row.grid_columnconfigure(0, weight=1)
+        kpi_row.grid_columnconfigure(1, weight=1)
+        kpi_row.grid_columnconfigure(2, weight=1)
+        
+        # KPI 1
+        kpi_1 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=72)
+        kpi_1.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        kpi_1.pack_propagate(False)
+        self.lbl_kpi_leave = ctk.CTkLabel(kpi_1, text="0 รายการ", font=self.font_kpi_val, text_color=self.color_emerald)
+        self.lbl_kpi_leave.pack(pady=(10, 0))
+        lbl_kpi_1_t = ctk.CTkLabel(kpi_1, text="วันลาอนุมัติ (CNTIWEB)", font=self.font_kpi_lbl, text_color=self.color_text_muted)
+        lbl_kpi_1_t.pack()
+        
+        # KPI 2
+        kpi_2 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=72)
+        kpi_2.grid(row=0, column=1, sticky="ew", padx=(4, 4))
+        kpi_2.pack_propagate(False)
+        self.lbl_kpi_att = ctk.CTkLabel(kpi_2, text="0 ฉบับ", font=self.font_kpi_val, text_color=self.color_primary)
+        self.lbl_kpi_att.pack(pady=(10, 0))
+        lbl_kpi_2_t = ctk.CTkLabel(kpi_2, text="ใบแจ้งเวลาในงวด", font=self.font_kpi_lbl, text_color=self.color_text_muted)
+        lbl_kpi_2_t.pack()
+        
+        # KPI 3
+        kpi_3 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=72)
+        kpi_3.grid(row=0, column=2, sticky="ew", padx=(8, 0))
+        kpi_3.pack_propagate(False)
+        self.lbl_kpi_status = ctk.CTkLabel(kpi_3, text="พร้อมซิงค์", font=self.font_kpi_val, text_color=self.color_text_primary)
+        self.lbl_kpi_status.pack(pady=(10, 0))
+        lbl_kpi_3_t = ctk.CTkLabel(kpi_3, text="สถานะการประมวลผล", font=self.font_kpi_lbl, text_color=self.color_text_muted)
+        lbl_kpi_3_t.pack()
+
+        # Progress bar
+        self.progress_bar = ctk.CTkProgressBar(card_status, height=10, corner_radius=5)
+        self.progress_bar.pack(fill="x", padx=16, pady=(4, 8))
+        self.progress_bar.set(0)
+        self.progress_bar.configure(progress_color=self.color_emerald)
+        
+        # Status Label
+        self.lbl_live_status = ctk.CTkLabel(
+            card_status,
+            text="พร้อมเชื่อมต่อระบบ — กรุณาตรวจสอบข้อมูลแล้วกดปุ่ม '⚡ เริ่มซิงค์ข้อมูลจาก CNTIWEB' ด้านล่าง",
+            font=self.font_body,
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        self.lbl_live_status.pack(fill="x", padx=16, pady=(0, 14))
+
+        # 3. Footer Action Controls
+        footer = ctk.CTkFrame(self, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=0, height=80)
+        footer.pack(fill="x", side="bottom")
+        
+        foot_inner = ctk.CTkFrame(footer, fg_color="transparent")
+        foot_inner.pack(fill="both", expand=True, padx=20, pady=14)
+        
+        # Left close button
+        self.btn_close = ctk.CTkButton(
+            foot_inner,
+            text="ปิดหน้าต่าง",
+            font=self.font_body_bold,
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=self.color_text_primary,
+            height=48,
+            width=130,
+            corner_radius=8,
+            command=self.destroy
+        )
+        self.btn_close.pack(side="left")
+        
+        # Right action buttons
+        self.btn_apply = ctk.CTkButton(
+            foot_inner,
+            text="✨ นำข้อมูลเข้าสู่ระบบและเริ่มประมวลผล",
+            font=self.font_body_bold,
+            fg_color=self.color_emerald,
+            hover_color=self.color_emerald_hover,
+            height=48,
+            corner_radius=8,
+            state="disabled",
+            command=self._apply_and_close
+        )
+        self.btn_apply.pack(side="right", padx=(10, 0))
+        
+        self.btn_sync = ctk.CTkButton(
+            foot_inner,
+            text="⚡ เริ่มซิงค์ข้อมูลจาก CNTIWEB (Sync Now)",
+            font=self.font_section,
+            fg_color=self.color_primary,
+            hover_color=self.color_primary_hover,
+            height=48,
+            corner_radius=8,
+            command=self._start_sync_thread
+        )
+        self.btn_sync.pack(side="right")
+
+    def _toggle_password_visibility(self):
+        """Toggle show/hide password."""
+        self.show_password = not self.show_password
+        if self.show_password:
+            self.ent_pass.configure(show="")
+            self.btn_eye.configure(text="🙈")
+        else:
+            self.ent_pass.configure(show="*")
+            self.btn_eye.configure(text="👁️")
+
+    def _extract_dept_code(self):
+        """Extract dept code from selected combo value or text entry."""
+        val = self.combo_dept.get().strip()
+        m = re.search(r'\[(\d+)\]', val)
+        if m:
+            return m.group(1)
+        m2 = re.search(r'\((\d+)\)', val)
+        if m2:
+            code = m2.group(1)
+            # if 11856 -> map to 1856
+            if code.startswith("11") and len(code) == 5:
+                return code[1:]
+            return code
+        # numeric only
+        digits = re.findall(r'\d+', val)
+        if digits:
+            return digits[0]
+        return "1856"
+
+    def _start_sync_thread(self):
+        """Validate inputs and launch sync in background thread."""
+        if self.is_syncing:
+            return
+            
+        username = self.ent_user.get().strip()
+        password = self.ent_pass.get()
+        if not username or not password:
+            self.lbl_live_status.configure(text="⚠️ กรุณากรอกรหัสพนักงานและรหัสผ่าน CNTIWEB", text_color=self.color_danger)
+            return
+            
+        if not self.var_sync_leave.get() and not self.var_sync_att.get():
+            self.lbl_live_status.configure(text="⚠️ กรุณาเลือกอย่างน้อย 1 รายการข้อมูลที่ต้องการดึง", text_color=self.color_danger)
+            return
+
+        self.is_syncing = True
+        self.btn_sync.configure(state="disabled", text="🔄 กำลังซิงค์ข้อมูล...")
+        self.btn_apply.configure(state="disabled")
+        self.btn_close.configure(state="disabled")
+        self.progress_bar.set(0.1)
+        self.lbl_kpi_status.configure(text="กำลังทำงาน...", text_color=self.color_primary)
+        
+        # Save credentials if remember me
+        dept_code = self._extract_dept_code()
+        save_credentials(username, password, remember=self.var_remember.get(), last_dept=dept_code)
+
+        thread = threading.Thread(target=self._run_sync_worker, args=(username, password, dept_code), daemon=True)
+        thread.start()
+
+    def _run_sync_worker(self, username, password, dept_code):
+        """Background worker performing HTTP requests."""
+        try:
+            # 1. Login
+            self._update_status("🔄 [1/4] กำลังเข้าสู่ระบบ CNTIWEB...", 0.2, self.color_primary)
+            session = create_session()
+            ok_login, msg_login = login_cntiweb(session, username, password)
+            if not ok_login:
+                self._update_status(f"❌ เข้าสู่ระบบล้มเหลว: {msg_login}", 0.0, self.color_danger)
+                self._finish_sync(success=False)
+                return
+
+            self._update_status("✅ [2/4] เข้าสู่ระบบสำเร็จ กำลังดึงข้อมูลจากระบบ...", 0.35, self.color_emerald)
+            time.sleep(0.3)
+
+            # Determine storage folder
+            base_dir = os.path.dirname(os.path.abspath(self.main_file)) if self.main_file and os.path.exists(self.main_file) else os.getcwd()
+            downloads_dir = os.path.join(base_dir, "leave_downloads")
+            os.makedirs(downloads_dir, exist_ok=True)
+            
+            year_val = self.combo_year.get().strip() or "2026"
+            d1_val = self.ent_d1.get().strip()
+            d2_val = self.ent_d2.get().strip()
+
+            # 2. Fetch Leave Data
+            if self.var_sync_leave.get():
+                self._update_status(f"🔄 [3/4] กำลังดึงข้อมูลวันลาอนุมัติ ปี {year_val} (กำลังประมวลผลบนเซิร์ฟเวอร์...)", 0.55, self.color_primary)
+                ok_l, df_l, total_l, msg_l = fetch_leave_data_from_cntiweb(session, year_val, dept_code)
+                if not ok_l:
+                    self._update_status(f"⚠️ ข้อมูลวันลา: {msg_l}", 0.55, self.color_warning)
+                else:
+                    self.leave_count = total_l
+                    leave_out_file = os.path.join(downloads_dir, f"CNTIWEB_Leave_{year_val}_Dept{dept_code}.xlsx")
+                    export_dataframe_to_excel(df_l, leave_out_file)
+                    self.downloaded_leave_path = leave_out_file
+                    self.lbl_kpi_leave.configure(text=f"{total_l:,} รายการ")
+
+            # 3. Fetch Attendance Data
+            if self.var_sync_att.get():
+                self._update_status(f"🔄 [4/4] กำลังดึงใบแจ้งเวลาทำงาน ช่วง {d1_val} ถึง {d2_val}...", 0.8, self.color_primary)
+                ok_a, df_a, total_a, msg_a = fetch_attendance_data_from_cntiweb(session, dept_code, d1_val, d2_val)
+                if not ok_a:
+                    self._update_status(f"⚠️ ใบแจ้งเวลา: {msg_a}", 0.8, self.color_warning)
+                else:
+                    self.att_count = total_a
+                    att_out_file = os.path.join(downloads_dir, f"CNTIWEB_Attendance_Dept{dept_code}_{d1_val}_{d2_val}.xlsx")
+                    export_dataframe_to_excel(df_a, att_out_file)
+                    self.downloaded_att_path = att_out_file
+                    self.lbl_kpi_att.configure(text=f"{total_a:,} ฉบับ")
+
+            # Finish
+            self._update_status(
+                f"🎉 ซิงค์ข้อมูลสำเร็จครบถ้วน! (วันลา: {self.leave_count:,} รายการ, ใบแจ้งเวลา: {self.att_count:,} ฉบับ)",
+                1.0,
+                self.color_emerald
+            )
+            self._finish_sync(success=True)
+
+        except Exception as e:
+            self._update_status(f"❌ เกิดข้อผิดพลาดไม่คาดคิด: {str(e)}", 0.0, self.color_danger)
+            self._finish_sync(success=False)
+
+    def _update_status(self, text, progress, color):
+        """Safely update UI labels and progress bar from background thread."""
+        def _do():
+            self.lbl_live_status.configure(text=text, text_color=color)
+            self.progress_bar.set(progress)
+        self.after(0, _do)
+
+    def _finish_sync(self, success=True):
+        """Enable action buttons when sync finishes."""
+        def _do():
+            self.is_syncing = False
+            self.btn_close.configure(state="normal")
+            self.btn_sync.configure(state="normal", text="⚡ ซิงค์ข้อมูลอีกครั้ง (Sync Again)")
+            if success:
+                self.lbl_kpi_status.configure(text="สำเร็จ 100%", text_color=self.color_emerald)
+                self.btn_apply.configure(state="normal")
+                # Auto apply to parent if callback available
+                self._apply_to_parent()
+            else:
+                self.lbl_kpi_status.configure(text="ล้มเหลว", text_color=self.color_danger)
+        self.after(0, _do)
+
+    def _apply_to_parent(self):
+        """Populate downloaded files into parent window entries."""
+        applied_items = []
+        target = self.app or self.parent
+        if self.downloaded_leave_path and os.path.exists(self.downloaded_leave_path):
+            if hasattr(target, "txt_appr"):
+                target.txt_appr.delete(0, "end")
+                target.txt_appr.insert(0, self.downloaded_leave_path)
+                applied_items.append("วันลาอนุมัติ")
+                
+        if self.downloaded_att_path and os.path.exists(self.downloaded_att_path):
+            if hasattr(target, "txt_att"):
+                target.txt_att.delete(0, "end")
+                target.txt_att.insert(0, self.downloaded_att_path)
+                applied_items.append("ใบแจ้งเวลาทำงาน")
+
+        if applied_items and hasattr(target, "save_current_settings"):
+            target.save_current_settings()
+        if applied_items and hasattr(target, "_refresh_file_ui"):
+            target._refresh_file_ui()
+            
+        # Log to parent console
+        if applied_items and hasattr(target, "log"):
+            now_str = datetime.now().strftime("%H:%M:%S")
+            target.log(f"[{now_str}] ☁️ ซิงค์ข้อมูลจาก CNTIWEB สำเร็จ: วันลา {self.leave_count:,} รายการ, ใบแจ้งเวลา {self.att_count:,} ฉบับ")
+            target.log(f"[{now_str}] 📁 บันทึกไฟล์แคชไว้ที่: leave_downloads/ เพื่อใช้งานต่อเนื่อง")
+
+        if self.on_success_callback:
+            try:
+                self.on_success_callback(self.downloaded_leave_path, self.downloaded_att_path)
+            except Exception:
+                pass
+
+    def _apply_and_close(self):
+        """Apply files and close dialog."""
+        self._apply_to_parent()
+        self.destroy()
