@@ -1,7 +1,7 @@
 """
 CNTIWEB Integration Module for CNT STAFF TIME Automation Suite
 Author: คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK)
-Version: 1.4.0
+Version: 1.4.1
 """
 
 import os

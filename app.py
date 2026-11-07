@@ -61,7 +61,7 @@ import customtkinter as ctk
 from cntiweb_dialog import CNTIWEBSyncDialog
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 
 # -------------------------------------------------------------
@@ -2893,7 +2893,7 @@ class ManualDialog(ctk.CTkToplevel):
             pass
 
         tabs = [
-            ("✨ ฟังก์ชันใหม่ v1.4.0", self._build_tab_v14_features),
+            ("✨ ฟังก์ชันใหม่ v1.4.1", self._build_tab_v14_features),
             ("ขั้นตอนใช้งาน 3 ขั้นตอน", self._build_tab_steps),
             ("กฎเวลาและรหัสวันลา", self._build_tab_rules),
             ("ระบบกันพลาด 5 ชั้น", self._build_tab_safeguards),
@@ -2989,7 +2989,8 @@ class ManualDialog(ctk.CTkToplevel):
         c4 = self._create_card(scroll, "ฟังก์ชันใหม่ 4", "#059669", "🛡️ ระบบความปลอดภัยระดับองค์กร (keep_vba & Auto-Backup .bak)")
         desc4 = (
             "• ป้องกันไฟล์เสียหาย 100%: ระบบบันทึกไฟล์โดยคงสภาพโครงสร้างมาโคร VBA (keep_vba=True) ของไฟล์ .xlsm ไว้อย่างครบถ้วน\n"
-            "• ปุ่มมาโครทำงานได้ปกติ: ปุ่ม 'SETUP NEW PERIOD' และ 'AUDIT MISSING DATA' บนหน้าแรกยังใช้งานได้ตามเดิม ไม่หาย ไม่พัง\n"
+            "• ระบบกู้คืนปุ่มกดและรูปทรงอัตโนมัติ (Drawing & Shapes Engine): ป้องกัน openpyxl ลบปุ่มมาโคร 'SETUP NEW PERIOD', 'AUDIT MISSING DATA' และ 'USER MANUAL' ทำให้ปุ่มอยู่ครบ 100% ไม่หายอีกต่อไป\n"
+            "• แก้ปัญหาการแสดงผลช่องประจำเดือน (Cell C5 Fix): ปรับฟอร์แมตช่อง C5 ไม่ให้แสดงผลเพี้ยนเป็น B1Nov\n"
             "• สำรองข้อมูลอัตโนมัติ: ก่อนบันทึกทับไฟล์จริง โปรแกรมจะสร้างไฟล์สำรองนามสกุล .bak ไว้อัตโนมัติเสมอในโฟลเดอร์เดียวกัน\n"
             "• ป้องกันการบันทึกทับขณะเปิดไฟล์: หากไฟล์กำลังถูกเปิดอยู่ใน Microsoft Excel ระบบจะแจ้งเตือนให้ปิดไฟล์ก่อนอย่างปลอดภัย"
         )
@@ -4813,7 +4814,7 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
-        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.0")
+        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.1")
         center_window(self, 1180, 860, parent)
         self.minsize(1040, 720)
 
@@ -6523,7 +6524,7 @@ class ModernCustomTkinterApp:
         self.card_sources.pack(fill="x", padx=12, pady=(0, 10))
         self.card_sources.grid_columnconfigure(0, weight=1)
 
-        # Bento Cloud Sync Banner (v1.4.0)
+        # Bento Cloud Sync Banner (v1.4.1)
         self.box_cloud_sync = ctk.CTkFrame(
             self.card_sources,
             fg_color=("#F0FDF4", "#0D281E"),
