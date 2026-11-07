@@ -208,8 +208,8 @@ COLOR_ERROR = (FLUENT_LIGHT["error"], FLUENT_DARK["error"])
 COLOR_CONSOLE_BG = (FLUENT_LIGHT["console_bg"], FLUENT_DARK["console_bg"])
 COLOR_CONSOLE_TEXT = (FLUENT_LIGHT["console_text"], FLUENT_DARK["console_text"])
 
-# ตั้งค่าธีม CustomTkinter เบื้องต้น
-ctk.set_appearance_mode("system")
+# ตั้งค่าธีม CustomTkinter เบื้องต้น (ค่าเริ่มต้น: โหมดสว่าง สะอาดตาสำหรับผู้ใหญ่)
+ctk.set_appearance_mode("light")
 ctk.set_default_color_theme("blue")
 
 
@@ -770,7 +770,24 @@ def read_excel_safely(filepath):
     """
     อ่านไฟล์ Excel อย่างปลอดภัย โดยซ่อมแซมแท็ก <fill/> ที่ผิดรูปแบบของระบบภายนอก
     ในหน่วยความจำก่อนโหลด แก้ปัญหา expected <class 'openpyxl.styles.fills.Fill'>
+    และรองรับไฟล์ .xls ผ่าน xlrd และ HTML fallback
     """
+    ext = os.path.splitext(filepath)[1].lower() if filepath else ""
+    if ext == '.xls':
+        try:
+            return pd.read_excel(filepath, header=None, engine='xlrd')
+        except Exception:
+            try:
+                dfs = pd.read_html(filepath)
+                if dfs:
+                    return dfs[0]
+            except Exception:
+                pass
+            try:
+                return pd.read_excel(filepath, header=None)
+            except Exception:
+                pass
+
     try:
         with open(filepath, "rb") as f:
             raw_bytes = f.read()
@@ -790,9 +807,15 @@ def read_excel_safely(filepath):
             zout_buf.seek(0)
             return pd.read_excel(zout_buf, header=None)
         else:
-            return pd.read_excel(filepath, header=None)
+            try:
+                return pd.read_excel(filepath, header=None, engine='xlrd')
+            except Exception:
+                return pd.read_excel(filepath, header=None)
     except Exception:
-        return pd.read_excel(filepath, header=None)
+        try:
+            return pd.read_excel(filepath, header=None, engine='xlrd')
+        except Exception:
+            return pd.read_excel(filepath, header=None)
 
 
 def convert_year_to_ce(y):
@@ -2707,7 +2730,7 @@ class ManualDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -2980,7 +3003,7 @@ class PreviewDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -3337,7 +3360,7 @@ class InspectorDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -3637,7 +3660,7 @@ class AnalyticsDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -4173,7 +4196,7 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.anomalies_data = []
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.load_data()
 
         self.grab_set()
@@ -4596,7 +4619,7 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.dates_dict = {}
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
 
         # รองรับ Drag and Drop หลายไฟล์
         try:
@@ -4819,8 +4842,8 @@ class FingerprintImportDialog(ctk.CTkToplevel):
     def browse_target_file(self):
         f = filedialog.askopenfilename(
             parent=self,
-            title="เลือกไฟล์หลัก STAFF TIME (.xlsx)",
-            filetypes=[("Excel Files (*.xlsx)", "*.xlsx"), ("All Files (*.*)", "*.*")]
+            title="เลือกไฟล์หลัก STAFF TIME (.xlsx, .xlsm)",
+            filetypes=[("Excel Files (*.xlsx;*.xlsm)", "*.xlsx;*.xlsm"), ("All Files (*.*)", "*.*")]
         )
         if f:
             self.main_file = f
@@ -4831,10 +4854,29 @@ class FingerprintImportDialog(ctk.CTkToplevel):
     def on_files_dropped(self, files):
         if not files:
             return
-        decoded_files = [f.decode('utf-8', errors='ignore') if isinstance(f, bytes) else str(f) for f in files]
-        valid_files = [f for f in decoded_files if os.path.exists(f) and os.path.splitext(f)[1].lower() in ('.csv', '.xlsx', '.xls', '.txt')]
-        if valid_files:
-            self.add_files(valid_files)
+        # ป้องกันโปรแกรมเด้ง: ส่งต่อการประมวลผลผ่าน event loop เพื่อคืนการควบคุมให้ Windows WNDPROC ก่อน
+        self.after(20, lambda p=list(files): self._handle_dropped_files_safe(p))
+
+    def _handle_dropped_files_safe(self, files):
+        try:
+            valid_files = []
+            for f in files:
+                if isinstance(f, bytes):
+                    for enc in ['utf-8', 'mbcs', 'cp874', 'tis-620']:
+                        try:
+                            f = f.decode(enc)
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    if isinstance(f, bytes):
+                        f = f.decode('utf-8', errors='ignore')
+                path_str = os.path.normpath(str(f).strip().strip('"').strip("'"))
+                if os.path.isfile(path_str) and path_str.lower().endswith(('.csv', '.xlsx', '.xls', '.txt')):
+                    valid_files.append(path_str)
+            if valid_files:
+                self.add_files(valid_files)
+        except Exception as e:
+            print("Drop files error in FingerprintImportDialog:", e)
 
     def browse_scan_files(self):
         files = filedialog.askopenfilenames(
@@ -5153,7 +5195,7 @@ class UpdateDialog(ctk.CTkToplevel):
                 pass
 
         self.setup_ui()
-        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+        apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.lift()
         self.attributes("-topmost", True)
         self.after_idle(lambda: self.attributes("-topmost", False))
@@ -7172,11 +7214,11 @@ class ModernCustomTkinterApp:
             mapping = {"100%": 1.0, "115%": 1.15, "125%": 1.25}
             self._apply_font_scale(mapping.get(scale_val, 1.0))
 
-        # โหลดค่าโหมดธีมที่บันทึกไว้ (Microsoft Fluent Adaptive Theme)
-        theme_val = settings.get("theme_mode", "system")
+        # โหลดค่าโหมดธีมที่บันทึกไว้ (Microsoft Fluent Adaptive Theme - ค่าเริ่มต้น: สว่าง)
+        theme_val = settings.get("theme_mode", "light")
         if theme_val in ["system", "light", "dark"]:
             mapping_disp = {"system": "ระบบ", "light": "สว่าง", "dark": "มืด"}
-            self.theme_mode_var.set(mapping_disp.get(theme_val, "ระบบ"))
+            self.theme_mode_var.set(mapping_disp.get(theme_val, "สว่าง"))
             self.set_theme_mode(theme_val, save=False)
 
         self.github_repo = settings.get("github_repo", DEFAULT_GITHUB_REPO)
@@ -7201,7 +7243,7 @@ class ModernCustomTkinterApp:
             "github_repo": repo_val,
             "col_config": self.get_column_config(),
             "font_scale": self.font_scale_var.get() if hasattr(self, 'font_scale_var') else "100%",
-            "theme_mode": getattr(self, "theme_mode", "system")
+            "theme_mode": getattr(self, "theme_mode", "light")
         }
         save_app_settings(data)
 
@@ -7287,80 +7329,85 @@ class ModernCustomTkinterApp:
         """จัดการเมื่อผู้ใช้ลากไฟล์มาวางบนหน้าต่างโปรแกรม (Drag & Drop พร้อม Visual Feedback)"""
         if not files:
             return
+        self.root.after(20, lambda p=list(files): self._handle_main_dropped_files_safe(p))
 
-        valid_paths = []
-        for f in files:
-            if isinstance(f, bytes):
-                for enc in ['utf-8', 'mbcs', 'cp874']:
-                    try:
-                        f = f.decode(enc)
-                        break
-                    except UnicodeDecodeError:
-                        continue
+    def _handle_main_dropped_files_safe(self, files):
+        try:
+            valid_paths = []
+            for f in files:
                 if isinstance(f, bytes):
-                    f = f.decode('utf-8', errors='ignore')
-            path_str = os.path.normpath(str(f))
-            if os.path.isfile(path_str) and path_str.lower().endswith(('.xlsx', '.xlsm', '.xls')):
-                valid_paths.append(path_str)
+                    for enc in ['utf-8', 'mbcs', 'cp874', 'tis-620']:
+                        try:
+                            f = f.decode(enc)
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    if isinstance(f, bytes):
+                        f = f.decode('utf-8', errors='ignore')
+                path_str = os.path.normpath(str(f).strip().strip('"').strip("'"))
+                if os.path.isfile(path_str) and path_str.lower().endswith(('.xlsx', '.xlsm', '.xls')):
+                    valid_paths.append(path_str)
 
-        if not valid_paths:
-            self.log("ไฟล์ที่ลากมาวางไม่ใช่ไฟล์ Excel (.xlsx, .xlsm, .xls)")
-            self.show_toast("ไฟล์ที่ลากมาไม่ใช่ไฟล์ Excel", "warning")
-            return
+            if not valid_paths:
+                self.log("ไฟล์ที่ลากมาวางไม่ใช่ไฟล์ Excel (.xlsx, .xlsm, .xls)")
+                self.show_toast("ไฟล์ที่ลากมาไม่ใช่ไฟล์ Excel", "warning")
+                return
 
-        if len(valid_paths) == 1:
-            p = valid_paths[0]
-            fn = os.path.basename(p).lower()
-            if "อนุมัติ" in fn or "leave" in fn:
-                self.txt_appr.delete(0, 'end')
-                self.txt_appr.insert(0, p)
-                self.save_current_settings()
-                self._flash_card(self.card_sources)
-                self._refresh_file_ui()
-                self.log(f"ลากและวางไฟล์การลาที่ได้รับอนุมัติ: {os.path.basename(p)}")
-                self.show_toast(f"📥 ระบุไฟล์วันลา: {os.path.basename(p)}", "success")
-            elif "ใบแจ้ง" in fn or "attendance" in fn or "ลืม" in fn:
-                self.txt_att.delete(0, 'end')
-                self.txt_att.insert(0, p)
-                self.save_current_settings()
-                self._flash_card(self.card_sources)
-                self._refresh_file_ui()
-                self.log(f"ลากและวางไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(p)}")
-                self.show_toast(f"📥 ระบุไฟล์ใบแจ้งเวลา: {os.path.basename(p)}", "success")
-            else:
-                self.txt_main.delete(0, 'end')
-                self.txt_main.insert(0, p)
-                self._auto_detect_columns_from_file(p)
-                self.save_current_settings()
-                self._flash_card(self.card_main)
-                self._refresh_file_ui()
-                self.log(f"ลากและวางไฟล์ STAFF TIME หลัก: {os.path.basename(p)}")
-                self.show_toast(f"📥 ระบุไฟล์ STAFF TIME: {os.path.basename(p)}", "success")
-        else:
-            # ลากหลายไฟล์มาพร้อมกัน จัดเข้าแต่ละช่องให้อัตโนมัติ
-            assigned_main = False
-            for p in valid_paths:
+            if len(valid_paths) == 1:
+                p = valid_paths[0]
                 fn = os.path.basename(p).lower()
                 if "อนุมัติ" in fn or "leave" in fn:
                     self.txt_appr.delete(0, 'end')
                     self.txt_appr.insert(0, p)
-                    self.log(f"ระบุไฟล์การลาที่ได้รับอนุมัติ: {os.path.basename(p)}")
+                    self.save_current_settings()
+                    self._flash_card(self.card_sources)
+                    self._refresh_file_ui()
+                    self.log(f"ลากและวางไฟล์การลาที่ได้รับอนุมัติ: {os.path.basename(p)}")
+                    self.show_toast(f"📥 ระบุไฟล์วันลา: {os.path.basename(p)}", "success")
                 elif "ใบแจ้ง" in fn or "attendance" in fn or "ลืม" in fn:
                     self.txt_att.delete(0, 'end')
                     self.txt_att.insert(0, p)
-                    self.log(f"ระบุไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(p)}")
-                elif not assigned_main:
+                    self.save_current_settings()
+                    self._flash_card(self.card_sources)
+                    self._refresh_file_ui()
+                    self.log(f"ลากและวางไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(p)}")
+                    self.show_toast(f"📥 ระบุไฟล์ใบแจ้งเวลา: {os.path.basename(p)}", "success")
+                else:
                     self.txt_main.delete(0, 'end')
                     self.txt_main.insert(0, p)
                     self._auto_detect_columns_from_file(p)
-                    assigned_main = True
-                    self.log(f"ระบุไฟล์ STAFF TIME หลัก: {os.path.basename(p)}")
-            self.save_current_settings()
-            self._flash_card(self.card_main)
-            self._flash_card(self.card_sources)
-            self._refresh_file_ui()
-            self.log("จัดไฟล์นำเข้าลงช่องทั้งหมดเรียบร้อยแล้ว")
-            self.show_toast(f"📥 จัดระเบียบ {len(valid_paths)} ไฟล์ลงช่องสำเร็จ", "success")
+                    self.save_current_settings()
+                    self._flash_card(self.card_main)
+                    self._refresh_file_ui()
+                    self.log(f"ลากและวางไฟล์ STAFF TIME หลัก: {os.path.basename(p)}")
+                    self.show_toast(f"📥 ระบุไฟล์ STAFF TIME: {os.path.basename(p)}", "success")
+            else:
+                # ลากหลายไฟล์มาพร้อมกัน จัดเข้าแต่ละช่องให้อัตโนมัติ
+                assigned_main = False
+                for p in valid_paths:
+                    fn = os.path.basename(p).lower()
+                    if "อนุมัติ" in fn or "leave" in fn:
+                        self.txt_appr.delete(0, 'end')
+                        self.txt_appr.insert(0, p)
+                        self.log(f"ระบุไฟล์การลาที่ได้รับอนุมัติ: {os.path.basename(p)}")
+                    elif "ใบแจ้ง" in fn or "attendance" in fn or "ลืม" in fn:
+                        self.txt_att.delete(0, 'end')
+                        self.txt_att.insert(0, p)
+                        self.log(f"ระบุไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(p)}")
+                    elif not assigned_main:
+                        self.txt_main.delete(0, 'end')
+                        self.txt_main.insert(0, p)
+                        self._auto_detect_columns_from_file(p)
+                        assigned_main = True
+                        self.log(f"ระบุไฟล์ STAFF TIME หลัก: {os.path.basename(p)}")
+                self.save_current_settings()
+                self._flash_card(self.card_main)
+                self._flash_card(self.card_sources)
+                self._refresh_file_ui()
+                self.log("จัดไฟล์นำเข้าลงช่องทั้งหมดเรียบร้อยแล้ว")
+                self.show_toast(f"📥 จัดระเบียบ {len(valid_paths)} ไฟล์ลงช่องสำเร็จ", "success")
+        except Exception as e:
+            print("Drop files error in main window:", e)
 
     # -------------------------------------------------------------
     # UI Actions & Modal Openers

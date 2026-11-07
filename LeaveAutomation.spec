@@ -4,7 +4,7 @@ import glob, os
 
 datas = [('clock.ico', '.'), ('cnt_logo.png', '.'), ('assets/fonts/*', 'assets/fonts')]
 binaries = []
-hiddenimports = ['windnd', 'requests', 'urllib3', 'cntiweb_sync', 'cntiweb_dialog']
+hiddenimports = ['windnd', 'requests', 'urllib3', 'cntiweb_sync', 'cntiweb_dialog', 'xlrd']
 tmp_ret = collect_all('customtkinter')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 

@@ -54,20 +54,21 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         self.color_danger = getattr(self.app, "color_danger", "#DC2626")
         
         # Fonts (Senior-friendly 3x readable typography)
-        self.font_title = ctk.CTkFont(family=self.font_family_bold, size=19, weight="bold")
-        self.font_section = ctk.CTkFont(family=self.font_family_bold, size=15, weight="bold")
-        self.font_body_bold = ctk.CTkFont(family=self.font_family_bold, size=13, weight="bold")
-        self.font_body = ctk.CTkFont(family=self.font_family, size=13)
-        self.font_sm = ctk.CTkFont(family=self.font_family, size=12)
-        self.font_kpi_val = ctk.CTkFont(family=self.font_family_bold, size=22, weight="bold")
-        self.font_kpi_lbl = ctk.CTkFont(family=self.font_family, size=12)
+        self.font_title = ctk.CTkFont(family=self.font_family_bold, size=24, weight="bold")
+        self.font_subtitle = ctk.CTkFont(family=self.font_family, size=15)
+        self.font_section = ctk.CTkFont(family=self.font_family_bold, size=19, weight="bold")
+        self.font_body_bold = ctk.CTkFont(family=self.font_family_bold, size=16, weight="bold")
+        self.font_body = ctk.CTkFont(family=self.font_family, size=16)
+        self.font_sm = ctk.CTkFont(family=self.font_family, size=14)
+        self.font_kpi_val = ctk.CTkFont(family=self.font_family_bold, size=30, weight="bold")
+        self.font_kpi_lbl = ctk.CTkFont(family=self.font_family_bold, size=14)
         
         self.title("☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync) - v1.4.0")
         
         # Center window
-        w, h = 1020, 840
+        w, h = 1080, 900
         self.geometry(f"{w}x{h}")
-        self.minsize(920, 720)
+        self.minsize(980, 780)
         
         # Position centered relative to parent
         try:
@@ -115,7 +116,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         # Apply Windows titlebar theme if supported
         try:
             from app import apply_windows_titlebar_theme
-            apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'system'))
+            active_theme = getattr(self.app, 'theme_mode', 'light')
+            apply_windows_titlebar_theme(self, active_theme)
         except Exception:
             pass
             
@@ -199,7 +201,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         col_u.grid(row=0, column=0, sticky="ew", padx=(0, 10))
         lbl_u = ctk.CTkLabel(col_u, text="รหัสพนักงาน (Username)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
         lbl_u.pack(anchor="w", pady=(0, 4))
-        self.ent_user = ctk.CTkEntry(col_u, font=self.font_body, height=44, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_user = ctk.CTkEntry(col_u, font=self.font_body, height=50, corner_radius=8, border_width=1, border_color=self.color_border)
         self.ent_user.pack(fill="x")
         self.ent_user.insert(0, self.saved_creds.get("username", "A04323"))
         
@@ -214,16 +216,16 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         pwd_box.grid_columnconfigure(0, weight=1)
         pwd_box.grid_columnconfigure(1, weight=0)
         
-        self.ent_pass = ctk.CTkEntry(pwd_box, font=self.font_body, height=44, show="*", corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_pass = ctk.CTkEntry(pwd_box, font=self.font_body, height=50, show="*", corner_radius=8, border_width=1, border_color=self.color_border)
         self.ent_pass.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         self.ent_pass.insert(0, self.saved_creds.get("password", ""))
         
         self.btn_eye = ctk.CTkButton(
             pwd_box,
             text="👁️",
-            width=44,
-            height=44,
-            font=ctk.CTkFont(size=16),
+            width=50,
+            height=50,
+            font=ctk.CTkFont(size=18),
             fg_color=("#F1F5F9", "#334155"),
             hover_color=("#E2E8F0", "#475569"),
             text_color=self.color_text_primary,
@@ -238,7 +240,9 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             card_auth,
             text="จดจำรหัสผ่านบนเครื่องนี้ (เข้ารหัสและบันทึกในเครื่องปลอดภัย)",
             variable=self.var_remember,
-            font=self.font_body,
+            font=self.font_body_bold,
+            checkbox_width=24,
+            checkbox_height=24,
             text_color=self.color_text_muted,
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover
@@ -294,7 +298,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             col_dept,
             values=self.dept_options,
             font=self.font_body,
-            height=44,
+            dropdown_font=self.font_body,
+            height=50,
             corner_radius=8,
             border_width=1,
             border_color=self.color_border
@@ -311,7 +316,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             col_yr,
             values=["2026", "2025", "2024", "2023"],
             font=self.font_body,
-            height=44,
+            dropdown_font=self.font_body,
+            height=50,
             corner_radius=8,
             border_width=1,
             border_color=self.color_border
@@ -324,7 +330,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         col_d1.grid(row=0, column=2, sticky="ew", padx=(0, 10))
         lbl_d1 = ctk.CTkLabel(col_d1, text="วันเริ่มต้น (Start)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
         lbl_d1.pack(anchor="w", pady=(0, 4))
-        self.ent_d1 = ctk.CTkEntry(col_d1, font=self.font_body, height=44, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_d1 = ctk.CTkEntry(col_d1, font=self.font_body, height=50, corner_radius=8, border_width=1, border_color=self.color_border)
         self.ent_d1.pack(fill="x")
         self.ent_d1.insert(0, self.detected_start_date)
         
@@ -333,7 +339,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         col_d2.grid(row=0, column=3, sticky="ew")
         lbl_d2 = ctk.CTkLabel(col_d2, text="วันสิ้นสุด (End)", font=self.font_body_bold, text_color=self.color_text_primary, anchor="w")
         lbl_d2.pack(anchor="w", pady=(0, 4))
-        self.ent_d2 = ctk.CTkEntry(col_d2, font=self.font_body, height=44, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.ent_d2 = ctk.CTkEntry(col_d2, font=self.font_body, height=50, corner_radius=8, border_width=1, border_color=self.color_border)
         self.ent_d2.pack(fill="x")
         self.ent_d2.insert(0, self.detected_end_date)
         
@@ -347,13 +353,13 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             badge_fg = ("#F1F5F9", "#1E293B")
             badge_tc = self.color_text_muted
 
-        self.box_auto_badge = ctk.CTkFrame(card_period, fg_color=badge_fg, corner_radius=8, height=36)
+        self.box_auto_badge = ctk.CTkFrame(card_period, fg_color=badge_fg, corner_radius=8, height=44)
         self.box_auto_badge.pack(fill="x", padx=16, pady=(0, 8))
         self.box_auto_badge.pack_propagate(False)
         self.lbl_auto_badge = ctk.CTkLabel(
             self.box_auto_badge,
             text=badge_text,
-            font=self.font_sm,
+            font=self.font_body_bold,
             text_color=badge_tc,
             anchor="w"
         )
@@ -394,6 +400,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             text="📅 วันลาอนุมัติ (Online Leave System)",
             variable=self.var_sync_leave,
             font=self.font_body_bold,
+            checkbox_width=24,
+            checkbox_height=24,
             text_color=self.color_text_primary,
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover
@@ -412,6 +420,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             text="⏰ ใบแจ้งเวลาทำงาน / ลืมสแกน (Attendance Confirmation)",
             variable=self.var_sync_att,
             font=self.font_body_bold,
+            checkbox_width=24,
+            checkbox_height=24,
             text_color=self.color_text_primary,
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover
@@ -439,34 +449,34 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         kpi_row.grid_columnconfigure(2, weight=1)
         
         # KPI 1
-        kpi_1 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=72)
+        kpi_1 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=86)
         kpi_1.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         kpi_1.pack_propagate(False)
         self.lbl_kpi_leave = ctk.CTkLabel(kpi_1, text="0 รายการ", font=self.font_kpi_val, text_color=self.color_emerald)
-        self.lbl_kpi_leave.pack(pady=(10, 0))
+        self.lbl_kpi_leave.pack(pady=(12, 0))
         lbl_kpi_1_t = ctk.CTkLabel(kpi_1, text="วันลาอนุมัติ (CNTIWEB)", font=self.font_kpi_lbl, text_color=self.color_text_muted)
         lbl_kpi_1_t.pack()
         
         # KPI 2
-        kpi_2 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=72)
+        kpi_2 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=86)
         kpi_2.grid(row=0, column=1, sticky="ew", padx=(4, 4))
         kpi_2.pack_propagate(False)
         self.lbl_kpi_att = ctk.CTkLabel(kpi_2, text="0 ฉบับ", font=self.font_kpi_val, text_color=self.color_primary)
-        self.lbl_kpi_att.pack(pady=(10, 0))
+        self.lbl_kpi_att.pack(pady=(12, 0))
         lbl_kpi_2_t = ctk.CTkLabel(kpi_2, text="ใบแจ้งเวลาในงวด", font=self.font_kpi_lbl, text_color=self.color_text_muted)
         lbl_kpi_2_t.pack()
         
         # KPI 3
-        kpi_3 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=72)
+        kpi_3 = ctk.CTkFrame(kpi_row, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8, height=86)
         kpi_3.grid(row=0, column=2, sticky="ew", padx=(8, 0))
         kpi_3.pack_propagate(False)
         self.lbl_kpi_status = ctk.CTkLabel(kpi_3, text="พร้อมซิงค์", font=self.font_kpi_val, text_color=self.color_text_primary)
-        self.lbl_kpi_status.pack(pady=(10, 0))
+        self.lbl_kpi_status.pack(pady=(12, 0))
         lbl_kpi_3_t = ctk.CTkLabel(kpi_3, text="สถานะการประมวลผล", font=self.font_kpi_lbl, text_color=self.color_text_muted)
         lbl_kpi_3_t.pack()
 
         # Progress bar
-        self.progress_bar = ctk.CTkProgressBar(card_status, height=10, corner_radius=5)
+        self.progress_bar = ctk.CTkProgressBar(card_status, height=12, corner_radius=6)
         self.progress_bar.pack(fill="x", padx=16, pady=(4, 8))
         self.progress_bar.set(0)
         self.progress_bar.configure(progress_color=self.color_emerald)
@@ -475,14 +485,14 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         self.lbl_live_status = ctk.CTkLabel(
             card_status,
             text="พร้อมเชื่อมต่อระบบ — กรุณาตรวจสอบข้อมูลแล้วกดปุ่ม '⚡ เริ่มซิงค์ข้อมูลจาก CNTIWEB' ด้านล่าง",
-            font=self.font_body,
+            font=self.font_body_bold,
             text_color=self.color_text_muted,
             anchor="w"
         )
         self.lbl_live_status.pack(fill="x", padx=16, pady=(0, 14))
 
         # 3. Footer Action Controls
-        footer = ctk.CTkFrame(self, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=0, height=80)
+        footer = ctk.CTkFrame(self, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=0, height=86)
         footer.pack(fill="x", side="bottom")
         
         foot_inner = ctk.CTkFrame(footer, fg_color="transparent")
@@ -496,8 +506,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             fg_color=("#E2E8F0", "#334155"),
             hover_color=("#CBD5E1", "#475569"),
             text_color=self.color_text_primary,
-            height=48,
-            width=130,
+            height=52,
+            width=140,
             corner_radius=8,
             command=self.destroy
         )
@@ -510,7 +520,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             font=self.font_body_bold,
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
-            height=48,
+            height=52,
             corner_radius=8,
             state="disabled",
             command=self._apply_and_close
@@ -523,7 +533,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             font=self.font_section,
             fg_color=self.color_primary,
             hover_color=self.color_primary_hover,
-            height=48,
+            height=52,
             corner_radius=8,
             command=self._start_sync_thread
         )
