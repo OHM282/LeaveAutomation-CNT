@@ -143,16 +143,30 @@ def extract_project_info_from_staff_time(filepath):
             result['year'] = str(detected_dates[0].year)
             result['detected'] = True
 
-        # 2. ตรวจสอบชีทแรก (สรุปภาพรวม เช่น WK.3-4-5.1856)
-        if wb.sheetnames:
-            first_sheet = wb.sheetnames[0]
+        # 2. ค้นหาชีทสรุปภาพรวม (เช่น WK.3-4-5.1856) หรือชีทแรกที่ไม่ใช่คู่มือ/ชีทรายวัน
+        summary_sheet = None
+        for name in wb.sheetnames:
+            clean_low = name.strip().lower()
+            if 'wk' in clean_low or 'summary' in clean_low or 'ภาพรวม' in clean_low or 'report' in clean_low:
+                summary_sheet = name
+                break
+        if not summary_sheet:
+            for name in wb.sheetnames:
+                clean_low = name.strip().lower()
+                if not re.match(r'^\d{1,2}[\.\-]\d{1,2}[\.\-]\d{2,4}$', clean_low) and 'คู่มือ' not in clean_low and 'manual' not in clean_low and 'demo' not in clean_low and 'hours' != clean_low:
+                    summary_sheet = name
+                    break
+        if not summary_sheet and wb.sheetnames:
+            summary_sheet = wb.sheetnames[0]
+
+        if summary_sheet:
             # ดึงรหัสจากชื่อชีท เช่น WK.3-4-5.1856
-            m_s = re.search(r'(\d{4,5})', first_sheet)
+            m_s = re.search(r'(\d{4,5})', summary_sheet)
             if m_s:
                 result['dept_code'] = normalize_dept_code(m_s.group(1))
                 result['detected'] = True
 
-            ws = wb[first_sheet]
+            ws = wb[summary_sheet]
             # สแกนเฉพาะส่วนหัวตารางแถว 1-6 เท่านั้น เพื่อไม่ให้ชนกับชื่อตำแหน่งพนักงาน (เช่น ผู้จัดการโครงการ ในแถว 10+)
             for r in range(1, 7):
                 row_vals = [str(ws.cell(r, c).value or '') for c in range(1, 26)]

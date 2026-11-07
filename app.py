@@ -877,7 +877,7 @@ def detect_daily_sheet_columns(ws, default_cfg=None):
             detected['checkin_col'] = col_letter
         elif v_lower in ['check-out', 'check out', 'ออกงาน', 'เวลาออก']:
             detected['checkout_col'] = col_letter
-        elif v_lower in ['total', 'รวม', 'ชม.รวม', 'ชั่วโมงรวม']:
+        elif v_lower in ['total', 'รวม', 'ชม.รวม', 'ชั่วโมงรวม', 'รหัสการลา', 'รหัสวันลา', 'รหัสลา', 'leave code', 'code', 'status', 'สถานะ']:
             detected['leave_code_col'] = col_letter
         elif v_lower in ['leave', 'การลา', 'ประเภทการลา', 'หมายเหตุการลา']:
             detected['leave_type_col'] = col_letter
