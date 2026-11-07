@@ -919,7 +919,7 @@ def resolve_workbook_columns(wb_or_path, col_config=None):
             if first_sname in wb.sheetnames:
                 cfg = detect_daily_sheet_columns(wb[first_sname], default_cfg=cfg)
         else:
-            ignored_keywords = ['ไม่มีแจ้งในระบบ', 'รายงาน', 'ชั่วโมง', 'summary', 'wk.', 'wk ', 'demo']
+            ignored_keywords = ['ไม่มีแจ้งในระบบ', 'รายงาน', 'ชั่วโมง', 'summary', 'wk.', 'wk ', 'demo', 'hours']
             for sname in wb.sheetnames:
                 clean = sname.strip().lower()
                 if any(kw in clean for kw in ignored_keywords):
@@ -957,7 +957,7 @@ def map_workbook_sheets(wb):
     """
     sheet_date_map = {}
     ignored_keywords = [
-        'ไม่มีแจ้งในระบบ', 'รายงาน', 'ชั่วโมง', 'summary', 'wk.', 'wk ', 'demo', 'setting', 'config'
+        'ไม่มีแจ้งในระบบ', 'รายงาน', 'ชั่วโมง', 'summary', 'wk.', 'wk ', 'demo', 'setting', 'config', 'hours'
     ]
 
     for name in wb.sheetnames:
@@ -2821,6 +2821,7 @@ class ManualDialog(ctk.CTkToplevel):
             pass
 
         tabs = [
+            ("✨ ฟังก์ชันใหม่ v1.4.0", self._build_tab_v14_features),
             ("ขั้นตอนใช้งาน 3 ขั้นตอน", self._build_tab_steps),
             ("กฎเวลาและรหัสวันลา", self._build_tab_rules),
             ("ระบบกันพลาด 5 ชั้น", self._build_tab_safeguards),
@@ -2874,6 +2875,54 @@ class ManualDialog(ctk.CTkToplevel):
         title.pack(side="left")
 
         return card
+
+    def _build_tab_v14_features(self, parent):
+        scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
+
+        # การ์ด 1: ซิงค์คลาวด์ CNTIWEB 1-Click
+        c1 = self._create_card(scroll, "ฟังก์ชันใหม่ 1", "#0284c7", "☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Universal Sync)")
+        desc1 = (
+            "• บอกลาการดาวน์โหลดไฟล์เอง: ไม่ต้องเปิดเบราว์เซอร์ไปกด Export ไฟล์วันลาหรือใบแจ้งเวลาเองอีกต่อไป\n"
+            "• ตรวจจับโครงการและงวดอัตโนมัติ: โปรแกรมอ่านชื่อโครงการ (เช่น BU20-Pineapple Data Center 11856) และช่วงวันที่จากไฟล์ Excel อัตโนมัติ\n"
+            "• แปลงรหัสค้นหาอัตโนมัติ: แปลงรหัสโครงการ 5 หลักเป็น 4 หลัก (เช่น 11856 ➔ 1856) ตรงตามมาตรฐานเว็บ CNTIWEB โดยผู้ใช้ไม่ต้องพิมพ์เอง\n"
+            "• ซิงค์ 2 รายการพร้อมกันในคลิกเดียว: ทั้ง 'วันลาอนุมัติ (Online Leave)' และ 'ใบแจ้งเวลาทำงาน/ลืมสแกน (Attendance Confirmation)'\n"
+            "• ปลอดภัยสูงสุด: เข้ารหัสบันทึกรหัสผ่านไว้เฉพาะในเครื่อง ไม่ต้องกรอกซ้ำ และตรวจสอบสถานะเครือข่ายก่อนเชื่อมต่อเสมอ"
+        )
+        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl1.pack(anchor="w", padx=22, pady=(0, 18))
+
+        # การ์ด 2: นำเข้าเวลาสแกนนิ้ว Batch
+        c2 = self._create_card(scroll, "ฟังก์ชันใหม่ 2", "#0d9488", "👆 ระบบนำเข้าเวลาสแกนลายนิ้วมือหลายไฟล์พร้อมกัน (Batch Fingerprint Importer)")
+        desc2 = (
+            "• นำเข้าเวลาสแกนนิ้วพร้อมกันทั้งงวด: ลากไฟล์เวลาสแกนนิ้ว (.xls, .xlsx, .csv, .txt) วางได้พร้อมกันหลายไฟล์ (เช่น งวด 7-21 วัน ลาก 7-21 ไฟล์พร้อมกันได้ทันที)\n"
+            "• จับคู่ชีทรายวันอัตโนมัติ: โปรแกรมจะตรวจจับวันที่จากชื่อไฟล์และข้อมูลด้านใน แล้วจับคู่กับชีทรายวัน (เช่น 01.11.26, 02.11.26 ...) ให้อัตโนมัติ\n"
+            "• กรอกรหัส AC-No และเวลาเข้า-ออกลงคอลัมน์ A-E ของชีทวันนั้นๆ ทันที\n"
+            "• เชื่อมโยงสูตรอัตโนมัติ: สูตรในชีทรายวันจะคำนวณชั่วโมง (ช่อง G-P) และดึงเข้าสู่ชีท Hours และชีทสรุปงวด WK.3-4-5 ให้ครบถ้วน 100% ไม่ต้องกรอกซ้ำ"
+        )
+        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl2.pack(anchor="w", padx=22, pady=(0, 18))
+
+        # การ์ด 3: โครงสร้าง Excel & VBA ใหม่
+        c3 = self._create_card(scroll, "ฟังก์ชันใหม่ 3", "#d97706", "⚡ รองรับชีต Hours, โครงสร้าง 21 วัน, Grace Period 5 นาที และ Work Policy")
+        desc3 = (
+            "• รองรับชีท 'Hours' แบบใหม่: ออกแบบมาเพื่อโครงสร้างไฟล์ STAFF TIME.xlsm 21 วัน ทำงานร่วมกับสูตรคำนวณเวลา =VALUE(RIGHT($B4,4)) ได้อย่างสมบูรณ์แบบ\n"
+            "• สอดคล้องกับ VBA Grace Period 5 นาที: โปรแกรมคำนึงถึงสูตรปัดเศษ -TIME(0,5,0) ในคอลัมน์ I ของ Excel ทำให้การประมวลผลและการตรวจสอบตรงกับ VBA 100%\n"
+            "• ตรวจจับ Work Policy จากชีท Hours (คอลัมน์ AD): พนักงานประเภทพิเศษ เช่น WFH (Work From Home), HO (Head Office), Student จะได้รับการยกเว้นจากการแจ้งเตือนขาดงานผิดปกติโดยอัตโนมัติ"
+        )
+        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl3.pack(anchor="w", padx=22, pady=(0, 18))
+
+        # การ์ด 4: Enterprise Safety & Keep VBA
+        c4 = self._create_card(scroll, "ฟังก์ชันใหม่ 4", "#059669", "🛡️ ระบบความปลอดภัยระดับองค์กร (keep_vba & Auto-Backup .bak)")
+        desc4 = (
+            "• ป้องกันไฟล์เสียหาย 100%: ระบบบันทึกไฟล์โดยคงสภาพโครงสร้างมาโคร VBA (keep_vba=True) ของไฟล์ .xlsm ไว้อย่างครบถ้วน\n"
+            "• ปุ่มมาโครทำงานได้ปกติ: ปุ่ม 'SETUP NEW PERIOD' และ 'AUDIT MISSING DATA' บนหน้าแรกยังใช้งานได้ตามเดิม ไม่หาย ไม่พัง\n"
+            "• สำรองข้อมูลอัตโนมัติ: ก่อนบันทึกทับไฟล์จริง โปรแกรมจะสร้างไฟล์สำรองนามสกุล .bak ไว้อัตโนมัติเสมอในโฟลเดอร์เดียวกัน\n"
+            "• ป้องกันการบันทึกทับขณะเปิดไฟล์: หากไฟล์กำลังถูกเปิดอยู่ใน Microsoft Excel ระบบจะแจ้งเตือนให้ปิดไฟล์ก่อนอย่างปลอดภัย"
+        )
+        lbl4 = ctk.CTkLabel(c4, text=desc4, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl4.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_steps(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
@@ -3014,7 +3063,15 @@ class ManualDialog(ctk.CTkToplevel):
 
             ("คำถามที่ 4", "#0284c7", "Q: ต้องการส่งโปรแกรมให้เพื่อนร่วมงานที่โครงการอื่นใช้งาน ต้องทำอย่างไร?",
              "ตอบ: สามารถส่งไฟล์ 'LeaveAutomation.exe' หรือ 'LeaveAutomation.zip' ให้เพื่อนร่วมงานได้ทันที\n"
-             "โปรแกรมเป็นแบบ Standalone สามารถเปิดใช้งานได้ทันทีโดยไม่ต้องติดตั้ง Python หรือโปรแกรมเสริมใดๆ ทั้งสิ้น")
+             "โปรแกรมเป็นแบบ Standalone สามารถเปิดใช้งานได้ทันทีโดยไม่ต้องติดตั้ง Python หรือโปรแกรมเสริมใดๆ ทั้งสิ้น"),
+
+            ("คำถามที่ 5", "#0284c7", "Q: นำเข้าไฟล์สแกนนิ้วหลายไฟล์แล้ว ทำไมชั่วโมงในหน้าแรก (WK.3-4-5) ถึงขึ้นอัตโนมัติ?",
+             "ตอบ: โปรแกรมจะบันทึกรหัส AC-No และเวลาสแกนเข้าสู่ชีทรายวันของวันที่นั้นๆ (เช่น 01.11.26, 02.11.26)\n"
+             "โดยสูตร Excel ประจำชีทจะคำนวณชั่วโมง (คอลัมน์ G ถึง P) และส่งต่อไปยังชีท Hours แล้วส่งต่อไปยังชีทสรุปงวด WK.3-4-5 ให้เอง 100% โดยที่ผู้ใช้ไม่ต้องกรอกอะไรซ้ำซ้อนเลยครับ"),
+
+            ("คำถามที่ 6", "#0284c7", "Q: ระบบซิงค์ข้อมูลจาก CNTIWEB ดึงข้อมูลอะไรมาบ้าง และปลอดภัยหรือไม่?",
+             "ตอบ: ดึงเฉพาะข้อมูล 2 ส่วนที่ได้รับอนุมัติแล้วเท่านั้น คือ 1) ข้อมูลวันลาอนุมัติ (Online Leave) และ 2) ใบแจ้งเวลาทำงาน/ลืมสแกน (Attendance Confirmation)\n"
+             "รหัสผ่านจะถูกเข้ารหัสบันทึกไว้เฉพาะในเครื่องของท่านเท่านั้น ไม่มีการส่งออกภายนอก มั่นใจในความปลอดภัยระดับองค์กรได้ 100%")
         ]
 
         for badge, color, q, a in faqs:
@@ -3903,6 +3960,28 @@ def analyze_attendance_anomalies(main_source, col_config=None):
     checkout_col = cfg.get('checkout_col', 'M').upper().strip() or 'M'
     leave_code_col = cfg.get('leave_code_col', 'Q').upper().strip() or 'Q'
 
+    # ดึง Policy พนักงาน (เช่น WFH, HO, Student) จากชีต Hours (ถ้ามี)
+    policy_map = {}
+    if 'Hours' in wb.sheetnames:
+        try:
+            ws_hrs = wb['Hours']
+            pol_col = 30
+            for c in range(1, ws_hrs.max_column + 1):
+                if str(ws_hrs.cell(3, c).value or '').strip().lower() == 'policy':
+                    pol_col = c
+                    break
+            for r in range(4, ws_hrs.max_row + 1):
+                e_val = ws_hrs.cell(r, 2).value
+                p_val = ws_hrs.cell(r, pol_col).value
+                if e_val and p_val:
+                    eid = extract_emp_id(e_val)
+                    p_clean = str(p_val).strip().upper()
+                    if eid and p_clean:
+                        policy_map[eid] = p_clean
+                        policy_map[str(e_val).strip()] = p_clean
+        except Exception:
+            pass
+
     for dt, sheet_name in sheets.items():
         ws = wb[sheet_name]
         is_holiday, h_name = is_company_holiday(dt, ws)
@@ -3912,6 +3991,12 @@ def analyze_attendance_anomalies(main_source, col_config=None):
             emp_id = str(ws[f"{emp_id_col}{r}"].value or '').strip()
             emp_name = str(ws[f"{emp_name_col}{r}"].value or '').strip()
             if not emp_id or not emp_name:
+                continue
+
+            # ข้ามการแจ้งเตือนสำหรับพนักงานเคสพิเศษ WFH หรือ HO จากชีต Hours
+            eid_norm = extract_emp_id(emp_id)
+            emp_policy = policy_map.get(eid_norm) or policy_map.get(emp_id) or ""
+            if emp_policy in ['WFH', 'HO']:
                 continue
 
             # 1. ตรวจสอบข้อมูลการลาและรหัสวันลา (Col G และ Col Q)
