@@ -16,6 +16,9 @@ from app import (
     parse_leave_duration,
     is_company_holiday,
     COMPANY_HOLIDAYS_2026,
+    COMPANY_HOLIDAYS_2027,
+    is_unpaid_leave,
+    parse_approval_records,
     populate_unrecorded_sheet_in_workbook,
     analyze_attendance_anomalies,
     convert_year_to_ce,
@@ -178,10 +181,13 @@ def test_parse_leave_duration():
 
 
 def test_company_holidays():
-    # 1. ครบทั้ง 15 วันตามประกาศ บมจ.คริสเตียนีและนีลเส็น (ไทย) ปี 2569
-    assert len(COMPANY_HOLIDAYS_2026) == 15, f"Expected 15 holidays, got {len(COMPANY_HOLIDAYS_2026)}"
+    # 1. ครบทั้ง 15 วันตามประกาศ บมจ.คริสเตียนีและนีลเส็น (ไทย) ปี 2569 (HR/A019/2025)
+    assert len(COMPANY_HOLIDAYS_2026) == 15, f"Expected 15 holidays in 2026, got {len(COMPANY_HOLIDAYS_2026)}"
 
-    # 2. วันหยุดสำคัญ
+    # 2. ครบทั้ง 15 วันตามประกาศ บมจ.คริสเตียนีและนีลเส็น (ไทย) ปี 2570 (HR/A031/2026)
+    assert len(COMPANY_HOLIDAYS_2027) == 15, f"Expected 15 holidays in 2027, got {len(COMPANY_HOLIDAYS_2027)}"
+
+    # 3. ตรวจสอบวันหยุดสำคัญปี 2026
     is_h, name = is_company_holiday(date(2026, 10, 13))
     assert is_h is True and "นวมินทรมหาราช" in name
 
@@ -191,11 +197,30 @@ def test_company_holidays():
     is_h, name = is_company_holiday(date(2026, 4, 13))
     assert is_h is True and "สงกรานต์" in name
 
-    # 3. วันทำงานปกติ ไม่ใช่วันหยุด
+    # 4. ตรวจสอบวันหยุดสำคัญปี 2027 ตามประกาศ HR/A031/2026
+    is_h, name = is_company_holiday(date(2027, 1, 1))
+    assert is_h is True and "ขึ้นปีใหม่" in name
+
+    is_h, name = is_company_holiday(date(2027, 2, 22))
+    assert is_h is True and "มาฆบูชา" in name
+
+    is_h, name = is_company_holiday(date(2027, 4, 6))
+    assert is_h is True and "จักรี" in name
+
+    is_h, name = is_company_holiday(date(2027, 5, 20))
+    assert is_h is True and "วิสาขบูชา" in name
+
+    is_h, name = is_company_holiday(date(2027, 7, 19))
+    assert is_h is True and "อาสาฬหบูชา" in name
+
+    is_h, name = is_company_holiday(date(2027, 12, 6))
+    assert is_h is True and "พ่อแห่งชาติ" in name
+
+    # 5. วันทำงานปกติ ไม่ใช่วันหยุด
     is_h, name = is_company_holiday(date(2026, 10, 14))
     assert is_h is False and name is None
 
-    is_h, name = is_company_holiday(date(2026, 10, 15))
+    is_h, name = is_company_holiday(date(2027, 2, 23))
     assert is_h is False and name is None
 
 
@@ -566,6 +591,98 @@ def test_fingerprint_batch_import():
     os.remove(wb_path)
 
 
+
+
+def test_multi_day_leave_holiday_and_sunday_skipping():
+    """
+    ทดสอบกฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (v1.4.2):
+    1. ลาปกติ (ลาพักร้อน/ลาป่วย ฯลฯ) คร่อมวันอาทิตย์หรือวันหยุดบริษัท -> ข้ามวันอาทิตย์และวันหยุด
+    2. ลาไม่ได้รับค่าจ้าง (Unpaid leave / ไม่รับค่าจ้าง) -> นับวันอาทิตย์และวันหยุดเป็นวันลา
+    """
+    import pandas as pd
+    import openpyxl
+
+    # 1. ทดสอบ is_unpaid_leave
+    assert is_unpaid_leave("ลาไม่ได้รับค่าจ้าง - Leave without Pay") is True
+    assert is_unpaid_leave("ลาไม่รับค่าจ้าง") is True
+    assert is_unpaid_leave("ไม่รับเงินเดือน") is True
+    assert is_unpaid_leave("Leave without pay") is True
+    assert is_unpaid_leave("Unpaid Leave") is True
+    assert is_unpaid_leave("ลาพักร้อน") is False
+    assert is_unpaid_leave("ลาป่วย") is False
+    assert is_unpaid_leave("ลากิจ") is False
+    assert is_unpaid_leave(None) is False
+
+    # 2. จำลองตารางการลาที่ได้รับการอนุมัติ (DF Approval)
+    # สมมติช่วงวันที่ 22/10/2026 (พฤหัส) ถึง 26/10/2026 (จันทร์) รวม 5 วัน
+    # - 22/10/2026 (พฤหัส) = วันทำงาน
+    # - 23/10/2026 (ศุกร์) = วันปิยมหาราช (วันหยุดบริษัท)
+    # - 24/10/2026 (เสาร์) = วันทำงานไซต์
+    # - 25/10/2026 (อาทิตย์) = วันอาทิตย์ (วันหยุดประจำสัปดาห์)
+    # - 26/10/2026 (จันทร์) = วันทำงาน
+    target_dates = {
+        date(2026, 10, 22),
+        date(2026, 10, 23),
+        date(2026, 10, 24),
+        date(2026, 10, 25),
+        date(2026, 10, 26)
+    }
+
+    # กรณี 2.1: พนักงาน A01111 ลาพักร้อน 22-26 ต.ค. (5 วัน)
+    # ต้องข้าม 23 ต.ค. (ปิยมหาราช) และ 25 ต.ค. (อาทิตย์) เหลือเฉพาะ 22, 24, 26 (3 วัน)
+    df_data = [
+        ["ลำดับ", "ชื่อพนักงาน", "ประเภทการลา", "วันที่ลา", "ถึงวันที่", "จำนวนวัน"],
+        [1, "A01111 : นายสมชาย ทดสอบ", "ลาพักร้อน - Annual Leave", "2026-10-22", "2026-10-26", "5 วัน"],
+        [2, "A02222 : นายสมหญิง ทดสอบ", "ลาไม่ได้รับค่าจ้าง - Leave without Pay", "2026-10-22", "2026-10-26", "5 วัน"]
+    ]
+    df_appr = pd.DataFrame(df_data)
+
+    logs = []
+    recs = parse_approval_records(df_appr, target_dates, lambda m: logs.append(m))
+
+    recs_somchai = [r for r in recs if r['emp_id'] in ['1111', 'A01111']]
+    recs_somying = [r for r in recs if r['emp_id'] in ['2222', 'A02222']]
+
+    # ตรวจสอบสมชาย (ลาพักร้อน): ต้องมีเพียง 3 วัน (22, 24, 26) ข้ามวันหยุด 23 และวันอาทิตย์ 25
+    somchai_dates = {r['date'] for r in recs_somchai}
+    assert somchai_dates == {date(2026, 10, 22), date(2026, 10, 24), date(2026, 10, 26)}, f"Somchai got {somchai_dates}"
+    assert date(2026, 10, 23) not in somchai_dates, "23 Oct (Holiday) should be skipped for Annual Leave"
+    assert date(2026, 10, 25) not in somchai_dates, "25 Oct (Sunday) should be skipped for Annual Leave"
+
+    # ตรวจสอบสมหญิง (ลาไม่ได้รับค่าจ้าง): ต้องมีครบทั้ง 5 วัน (22, 23, 24, 25, 26) ไม่ข้ามวันหยุดและวันอาทิตย์
+    somying_dates = {r['date'] for r in recs_somying}
+    assert somying_dates == target_dates, f"Somying got {somying_dates}"
+    assert date(2026, 10, 23) in somying_dates, "23 Oct must be counted for unpaid leave"
+    assert date(2026, 10, 25) in somying_dates, "25 Oct must be counted for unpaid leave"
+
+    # 3. ทดสอบการบันทึกลงชีท (evaluate_all_records)
+    # ชีทวันหยุด (23.10.26) และชีทวันอาทิตย์ (25.10.26) สำหรับลาไม่ได้รับค่าจ้าง
+    wb = openpyxl.Workbook()
+    ws_hol = wb.active
+    ws_hol.title = "23.10.26"
+    ws_hol['A1'] = 'AC-No'; ws_hol['B1'] = 'Name'; ws_hol['E1'] = 'Time'; ws_hol['G1'] = 'Leave'; ws_hol['Q1'] = 'Code'
+    ws_hol['A2'] = '2222'; ws_hol['B2'] = 'นายสมหญิง ทดสอบ'; ws_hol['E2'] = None; ws_hol['G2'] = None; ws_hol['Q2'] = '=+P2-1'
+
+    ws_sun = wb.create_sheet("25.10.26")
+    ws_sun['A1'] = 'AC-No'; ws_sun['B1'] = 'Name'; ws_sun['E1'] = 'Time'; ws_sun['G1'] = 'Leave'; ws_sun['Q1'] = 'Code'
+    ws_sun['A2'] = '2222'; ws_sun['B2'] = 'นายสมหญิง ทดสอบ'; ws_sun['E2'] = None; ws_sun['G2'] = None; ws_sun['Q2'] = '=+P2-1'
+
+    sheet_date_map = {
+        date(2026, 10, 23): "23.10.26",
+        date(2026, 10, 25): "25.10.26"
+    }
+
+    summary, items = evaluate_all_records(wb, sheet_date_map, recs_somying, [], col_config={})
+    assert summary['updates_count'] == 2, f"Expected 2 updates for unpaid leave on holiday and Sunday, got {summary['updates_count']}"
+
+    # ตรวจสอบรายการแก้ไข: ต้องลง 'ลาไม่ได้รับค่าจ้าง' ในช่อง G และ 'อ' ในช่อง Q
+    for item in items:
+        updates = item.get('cell_updates', {})
+        assert 'G2' in updates and 'ลาไม่ได้รับค่าจ้าง' in updates['G2']
+        assert 'Q2' in updates and updates['Q2'] == 'อ'
+
+    wb.close()
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -582,4 +699,5 @@ if __name__ == "__main__":
     test_auto_detect_columns_and_buddhist_era_sheets()
     test_holiday_checkout_rule()
     test_fingerprint_batch_import()
+    test_multi_day_leave_holiday_and_sunday_skipping()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")

@@ -61,7 +61,7 @@ import customtkinter as ctk
 from cntiweb_dialog import CNTIWEBSyncDialog
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 
 # -------------------------------------------------------------
@@ -1046,9 +1046,27 @@ def get_leave_code(leave_name):
         return "ป"
     elif "ลากิจ" in leave_name:
         return "อ"
-    elif "ไม่รับเงินเดือน" in leave_name or "ไม่ได้รับค่าจ้าง" in leave_name:
+    elif "ไม่รับเงินเดือน" in leave_name or "ไม่ได้รับค่าจ้าง" in leave_name or "ไม่รับค่าจ้าง" in leave_name or "without pay" in str(leave_name).lower() or "unpaid" in str(leave_name).lower():
         return "อ"
     return "อ"
+
+
+def is_unpaid_leave(leave_type_text):
+    """
+    ตรวจสอบว่าเป็นการลาแบบไม่ได้รับค่าจ้าง (Leave without pay / Unpaid leave) หรือไม่
+    ครอบคลุมทั้ง 'ลาไม่ได้รับค่าจ้าง', 'ไม่รับค่าจ้าง', 'ไม่รับเงินเดือน', 'without pay', 'unpaid', 'no pay'
+    """
+    if not leave_type_text or str(leave_type_text).lower() in ['none', 'nan', '']:
+        return False
+    t = str(leave_type_text).strip().lower()
+    return any(kw in t for kw in [
+        "ไม่ได้รับค่าจ้าง",
+        "ไม่รับค่าจ้าง",
+        "ไม่รับเงินเดือน",
+        "without pay",
+        "unpaid",
+        "no pay"
+    ])
 
 
 def parse_leave_duration(dur_raw):
@@ -1090,6 +1108,7 @@ def parse_leave_duration(dur_raw):
 
 
 COMPANY_HOLIDAYS_2026 = {
+    # ประกาศ บมจ.คริสเตียนีและนีลเส็น (ไทย) ที่ HR/A019/2025 (15 วัน)
     date(2026, 1, 1): "วันขึ้นปีใหม่",
     date(2026, 1, 2): "วันหยุดทำการเพิ่มเป็นกรณีพิเศษ",
     date(2026, 3, 3): "วันมาฆบูชา",
@@ -1107,6 +1126,25 @@ COMPANY_HOLIDAYS_2026 = {
     date(2026, 12, 31): "วันสิ้นปี",
 }
 
+COMPANY_HOLIDAYS_2027 = {
+    # ประกาศ บมจ.คริสเตียนีและนีลเส็น (ไทย) ที่ HR/A031/2026 (15 วัน)
+    date(2027, 1, 1): "วันขึ้นปีใหม่",
+    date(2027, 2, 22): "ชดเชยวันมาฆบูชา",
+    date(2027, 4, 6): "วันจักรี",
+    date(2027, 4, 13): "วันสงกรานต์",
+    date(2027, 4, 14): "วันสงกรานต์",
+    date(2027, 4, 15): "วันสงกรานต์",
+    date(2027, 5, 1): "วันแรงงานแห่งชาติ",
+    date(2027, 5, 20): "วันวิสาขบูชา",
+    date(2027, 6, 3): "วันเฉลิมพระชนมพรรษา สมเด็จพระนางเจ้าสุทิดาฯ",
+    date(2027, 7, 19): "ชดเชยวันอาสาฬหบูชา",
+    date(2027, 7, 28): "วันเฉลิมพระชนมพรรษา พระบาทสมเด็จพระเจ้าอยู่หัว",
+    date(2027, 8, 12): "วันเฉลิมพระชนมพรรษา สมเด็จพระนางเจ้าสิริกิติ์ฯ และวันแม่แห่งชาติ",
+    date(2027, 10, 13): "วันนวมินทรมหาราช",
+    date(2027, 12, 6): "ชดเชยวันคล้ายวันพระบรมราชสมภพ ร.9 / วันชาติ / วันพ่อแห่งชาติ",
+    date(2027, 12, 31): "วันสิ้นปี",
+}
+
 
 def is_company_holiday(target_date, ws=None, leave_code_col=None):
     """
@@ -1121,6 +1159,9 @@ def is_company_holiday(target_date, ws=None, leave_code_col=None):
 
     if target_date in COMPANY_HOLIDAYS_2026:
         return True, COMPANY_HOLIDAYS_2026[target_date]
+
+    if target_date in COMPANY_HOLIDAYS_2027:
+        return True, COMPANY_HOLIDAYS_2027[target_date]
 
     # ตรวจสอบวันหยุดประจำปีแบบระบุเดือน-วัน
     month_day_holidays = {
@@ -1265,6 +1306,7 @@ def parse_approval_records(df_appr, target_dates, log_callback):
     records = []
     seen_entries = set()
     skipped_count = 0
+    skipped_holiday_leave_count = 0
     
     for row_idx, row in df_data.iterrows():
         if len(row) <= max(col_emp, col_type, col_date):
@@ -1309,10 +1351,21 @@ def parse_approval_records(df_appr, target_dates, log_callback):
         end_date = max(parsed_dates)
         
         is_partial, hrs = parse_leave_duration(dur_raw)
+        is_unpaid = is_unpaid_leave(type_raw)
                 
         cur_d = start_date
         while cur_d <= end_date:
             if cur_d in target_dates:
+                is_sunday = (cur_d.weekday() == 6)
+                is_holiday, h_name = is_company_holiday(cur_d)
+
+                # กฎ v1.4.2: หากลาคร่อมวันหยุดบริษัท หรือวันอาทิตย์ ให้ข้ามวันอาทิตย์และวันหยุดไป ไม่บันทึกเป็นวันลา
+                # ยกเว้นกรณี "ลาไม่ได้รับค่าจ้าง" (Unpaid leave) ให้นับวันหยุดและวันอาทิตย์เป็นวันลาด้วยตามระเบียบ
+                if (is_sunday or is_holiday) and not is_unpaid:
+                    skipped_holiday_leave_count += 1
+                    cur_d += timedelta(days=1)
+                    continue
+
                 entry_key = (emp_id, cur_d.isoformat(), str(type_raw).strip())
                 if entry_key in seen_entries:
                     skipped_count += 1
@@ -1330,6 +1383,8 @@ def parse_approval_records(df_appr, target_dates, log_callback):
                     })
             cur_d += timedelta(days=1)
             
+    if skipped_holiday_leave_count > 0:
+        log_callback(f"ℹ️ ข้ามวันอาทิตย์/วันหยุดบริษัทที่ไม่นับเป็นวันลา (ลาคร่อมวันหยุด): {skipped_holiday_leave_count} วัน")
     if skipped_count > 0:
         log_callback(f"ℹ️ พบข้อมูลวันลาที่ซ้ำกันในการลาที่ได้รับการอนุมัติและข้ามไป: {skipped_count} รายการ")
     return records
@@ -1552,14 +1607,30 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
 
         cell_g_val = str(ws[f"{leave_type_col}{row}"].value or '').strip()
         cell_q_val = str(ws[f"{leave_code_col}{row}"].value or '').strip()
-        is_unpaid = ("ไม่ได้รับค่าจ้าง" in clean_name) or ("unpaid" in clean_name.lower())
+        is_unpaid = is_unpaid_leave(clean_name) or is_unpaid_leave(rec.get('leave_type_raw', ''))
+
+        # ตรวจสอบเงื่อนไขวันอาทิตย์:
+        # กฎ v1.4.2: หากเป็นวันอาทิตย์ และไม่ใช่ลาไม่ได้รับค่าจ้าง ให้ข้าม ไม่บันทึกเป็นวันลา
+        is_sunday = (rec['date'].weekday() == 6)
+        if is_sunday and not is_unpaid:
+            counts['leave_skips'] += 1
+            evaluated_items.append({
+                'sheet': sheet_name, 'date': rec['date'], 'emp_id': rec['emp_id'],
+                'input_name': rec['emp_raw'], 'sheet_name': s_name, 'type': 'วันอาทิตย์',
+                'leave_type': clean_name, 'status': 'ℹ️ ข้าม: วันอาทิตย์ (ไม่นับเป็นวันลา)', 'status_type': 'skip_sunday',
+                'scans': scans_str, 'target_cells': '-', 'action': f"ข้าม: วันอาทิตย์เป็นวันหยุดประจำสัปดาห์ ไม่นำวันลา '{clean_name}' มาบันทึก",
+                'detail': f"วันอาทิตย์ (วันหยุดประจำสัปดาห์) ยกเว้นลาไม่ได้รับค่าจ้างเท่านั้นที่นับวันหยุด", 'row': row, 'cell_updates': {},
+                'audit_entry': {"sheet": sheet_name, "emp_id": rec['emp_id'], "input_name": rec['emp_raw'], "sheet_name": s_name, "type": "วันอาทิตย์", "status": "ℹ️ ข้าม (วันอาทิตย์)", "scans": scans_str, "detail": f"วันอาทิตย์ไม่บันทึกวันลา '{clean_name}'"}
+            })
+            continue
 
         # ตรวจสอบเงื่อนไขวันหยุดบริษัท:
-        # กฎ: ในกรณีที่เป็นวันหยุดบริษัท จะไม่เอาเงื่อนไขการลาใดๆ ไปกรอกลงช่อง G เลย
+        # กฎ: ในกรณีที่เป็นวันหยุดบริษัท จะไม่เอาเงื่อนไขการลาปกติไปกรอกลงช่อง G
         # - คนที่ไม่มีสแกน: บังคับกรอก 'น' ในช่อง Q และช่อง G ต้องว่างเปล่า (ล้างค่าวันลาออก)
         # - คนที่มีสแกน: ปล่อยตามสูตรคำนวณของ Excel (ไม่กรอก 'น' และไม่ลงวันลาในช่อง G)
+        # ข้อยกเว้น v1.4.2: หากเป็น "ลาไม่ได้รับค่าจ้าง" (is_unpaid) ให้นับวันหยุดเป็นวันลาด้วย (บันทึกช่อง G และ Q='อ')
         is_holiday, holiday_name = is_company_holiday(rec['date'], ws, leave_code_col=leave_code_col)
-        if is_holiday:
+        if is_holiday and not is_unpaid:
             if h_in or h_out:
                 # มีสแกนทำงาน: ปล่อยตามสูตรคำนวณ ไม่ลงวันลาใดๆ
                 cell_updates = {}
@@ -2289,6 +2360,11 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
                 h_in, h_out, _, _, _ = check_fingerprint_scans(scan_val)
                 g_cell = ws[f"{leave_type_col}{r}"]
                 g_val = str(g_cell.value or '').strip()
+
+                # ข้อยกเว้น v1.4.2: คนที่ลาไม่ได้รับค่าจ้าง (รหัส 'อ' หรือข้อความลาไม่ได้รับค่าจ้าง) ให้นับวันหยุดเป็นวันลา ห้ามลบ/แทนที่
+                if is_unpaid_leave(g_val) or (q_val == 'อ' and is_unpaid_leave(g_val)):
+                    continue
+
                 if not h_in and not h_out:
                     if is_holiday and q_val != 'น':
                         q_cell.value = 'น'
@@ -2893,7 +2969,7 @@ class ManualDialog(ctk.CTkToplevel):
             pass
 
         tabs = [
-            ("✨ ฟังก์ชันใหม่ v1.4.1", self._build_tab_v14_features),
+            ("✨ ฟังก์ชันใหม่ v1.4.2", self._build_tab_v14_features),
             ("ขั้นตอนใช้งาน 3 ขั้นตอน", self._build_tab_steps),
             ("กฎเวลาและรหัสวันลา", self._build_tab_rules),
             ("ระบบกันพลาด 5 ชั้น", self._build_tab_safeguards),
@@ -2951,6 +3027,17 @@ class ManualDialog(ctk.CTkToplevel):
     def _build_tab_v14_features(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
         scroll.pack(fill="both", expand=True, padx=4, pady=4)
+
+        # การ์ดใหม่ v1.4.2: กฎการลาคร่อมวันหยุดบริษัท/วันอาทิตย์ และปฏิทินวันหยุด 2026-2027
+        c0 = self._create_card(scroll, "ฟังก์ชันใหม่ v1.4.2", "#ef4444", "📅 กฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (Holiday & Sunday Skip Engine)")
+        desc0 = (
+            "• ข้ามวันหยุดบริษัทและวันอาทิตย์อัตโนมัติ: หากพนักงานยื่นลาติดต่อกันหลายวัน (เช่น ลาพักร้อน/ลาป่วย 5-10 วัน) แล้วช่วงวันลาคร่อมวันอาทิตย์หรือวันหยุดตามประเพณีของบริษัท โปรแกรมจะ 'ข้าม' วันอาทิตย์และวันหยุดนั้นๆ ไปโดยอัตโนมัติ ไม่นำไปบันทึกเป็นวันลา\n"
+            "• ข้อยกเว้นกรณี 'ลาไม่ได้รับค่าจ้าง' (Leave without pay): ให้นับวันหยุดและวันอาทิตย์เป็นวันลาด้วยตามระเบียบบริษัท (บันทึกรหัส 'อ' และลงวันลาในช่อง G อย่างถูกต้อง)\n"
+            "• รวมประกาศวันหยุดประจำปี 2026 และ 2027 ครบถ้วน 100%: บรรจุวันหยุดตามประกาศทางการ บมจ.คริสเตียนีและนีลเส็น (ไทย) ปี 2569 (HR/A019/2025) 15 วัน และปี 2570 (HR/A031/2026) 15 วัน รวม 30 วัน\n"
+            "• การันตีความปลอดภัย: บันทึกรายงานผลอย่างละเอียดใน Audit Report ให้ผู้ดูแลตรวจสอบความถูกต้องได้ทุกขั้นตอน"
+        )
+        lbl0 = ctk.CTkLabel(c0, text=desc0, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl0.pack(anchor="w", padx=22, pady=(0, 18))
 
         # การ์ด 1: ซิงค์คลาวด์ CNTIWEB 1-Click
         c1 = self._create_card(scroll, "ฟังก์ชันใหม่ 1", "#0284c7", "☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Universal Sync)")
@@ -3070,6 +3157,20 @@ class ManualDialog(ctk.CTkToplevel):
         lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
         lbl2.pack(anchor="w", padx=22, pady=(0, 18))
 
+        # กฎวันหยุดบริษัทและการลาคร่อมวันหยุด
+        c3 = self._create_card(scroll, "กฎการลาคร่อมวันหยุด", "#059669", "🏖️ กฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (Weekend & Holiday Leave Policy)")
+        desc3 = (
+            "1. กรณีลาคร่อมวันอาทิตย์หรือวันหยุดบริษัท (Multi-Day Consecutive Leave):\n"
+            "   • สำหรับวันลาปกติทุกประเภท (ลาพักร้อน, ลาป่วย, ลากิจ ฯลฯ) หากลาคร่อมวันอาทิตย์หรือวันหยุดบริษัท ระบบจะ 'ข้าม' วันอาทิตย์และวันหยุดนั้นๆ ไปโดยไม่บันทึกเป็นวันลา\n"
+            "   • ในชีทวันหยุดบริษัท พนักงานจะได้รับการลงรหัส 'น' (กรณีไม่มีสแกน) หรือปล่อยตามสูตรคำนวณ (กรณีมีสแกนทำงาน) ตามปกติ\n\n"
+            "2. ข้อยกเว้นพิเศษ 'ลาไม่ได้รับค่าจ้าง' (Leave without pay / รหัส อ):\n"
+            "   • ตามระเบียบบริษัท หากพนักงานลาไม่ได้รับค่าจ้าง ระบบจะ 'นับวันหยุดและวันอาทิตย์เป็นวันลา' ด้วย (ลงรหัส 'อ' และบันทึก 'ลาไม่ได้รับค่าจ้าง' ในช่อง G)\n\n"
+            "3. บรรจุปฏิทินวันหยุดบริษัท 2569 (2026) และ 2570 (2027) รวม 30 วัน:\n"
+            "   • ตรวจสอบวันหยุดตามประกาศฝ่ายทรัพยากรบุคคลของ CNT อัตโนมัติแม่นยำ 100%"
+        )
+        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl3.pack(anchor="w", padx=22, pady=(0, 18))
+
     def _build_tab_safeguards(self, parent):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
         scroll.pack(fill="both", expand=True, padx=4, pady=4)
@@ -3145,6 +3246,10 @@ class ManualDialog(ctk.CTkToplevel):
             ("คำถามที่ 6", "#0284c7", "Q: ระบบซิงค์ข้อมูลจาก CNTIWEB ดึงข้อมูลอะไรมาบ้าง และปลอดภัยหรือไม่?",
              "ตอบ: ดึงเฉพาะข้อมูล 2 ส่วนที่ได้รับอนุมัติแล้วเท่านั้น คือ 1) ข้อมูลวันลาอนุมัติ (Online Leave) และ 2) ใบแจ้งเวลาทำงาน/ลืมสแกน (Attendance Confirmation)\n"
              "รหัสผ่านจะถูกเข้ารหัสบันทึกไว้เฉพาะในเครื่องของท่านเท่านั้น ไม่มีการส่งออกภายนอก มั่นใจในความปลอดภัยระดับองค์กรได้ 100%")
+        ,
+            ("คำถามที่ 7", "#0284c7", "Q: ถ้าพนักงานยื่นลาพักร้อนช่วงยาว แล้วมีวันอาทิตย์หรือวันหยุดนักขัตฤกษ์คั่นกลาง โปรแกรมจะลงวันลาอย่างไร?",
+             "ตอบ: โปรแกรมจะข้ามวันอาทิตย์และวันหยุดนักขัตฤกษ์ไปโดยอัตโนมัติครับ ไม่นำวันลาไปบันทึกในวันเหล่านั้น (โดยในวันหยุดนักขัตฤกษ์จะลงรหัส 'น' ตามปกติ)\n\n"
+             "💡 ยกเว้นเฉพาะกรณี 'ลาไม่ได้รับค่าจ้าง' (Leave without pay) เท่านั้น ที่ระบบจะนับวันหยุดและวันอาทิตย์เป็นวันลาให้ตามระเบียบบริษัทครับ")
         ]
 
         for badge, color, q, a in faqs:
@@ -4814,7 +4919,7 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
-        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.1")
+        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.2")
         center_window(self, 1180, 860, parent)
         self.minsize(1040, 720)
 
@@ -6524,7 +6629,7 @@ class ModernCustomTkinterApp:
         self.card_sources.pack(fill="x", padx=12, pady=(0, 10))
         self.card_sources.grid_columnconfigure(0, weight=1)
 
-        # Bento Cloud Sync Banner (v1.4.1)
+        # Bento Cloud Sync Banner (v1.4.2)
         self.box_cloud_sync = ctk.CTkFrame(
             self.card_sources,
             fg_color=("#F0FDF4", "#0D281E"),

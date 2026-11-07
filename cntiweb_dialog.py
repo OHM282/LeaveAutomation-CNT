@@ -1,7 +1,7 @@
 """
 CNTIWEB Universal Cloud Sync Dialog for CNT STAFF TIME Automation Suite
 Author: คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK)
-Version: 1.4.1
+Version: 1.4.2
 """
 
 import os
@@ -63,7 +63,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         self.font_kpi_val = ctk.CTkFont(family=self.font_family_bold, size=30, weight="bold")
         self.font_kpi_lbl = ctk.CTkFont(family=self.font_family_bold, size=14)
         
-        self.title("☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync) - v1.4.1")
+        self.title("☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync) - v1.4.2")
         
         # Center window
         w, h = 1080, 900
@@ -159,7 +159,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         badge_box.pack(side="right", anchor="e")
         badge_v = ctk.CTkLabel(
             badge_box,
-            text="v1.4.1 CLOUD",
+            text="v1.4.2 CLOUD",
             font=self.font_body_bold,
             fg_color=("#E0F2FE", "#075985"),
             text_color=self.color_primary,
