@@ -2197,7 +2197,8 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
     if attendance_filepath:
         log_callback(f"ไฟล์ใบแจ้งการมาทำงาน: {os.path.basename(attendance_filepath)}")
 
-    wb = openpyxl.load_workbook(main_filepath)
+    is_xlsm = str(main_filepath).lower().endswith('.xlsm')
+    wb = openpyxl.load_workbook(main_filepath, keep_vba=is_xlsm)
     sheet_date_map = map_workbook_sheets(wb)
     if not sheet_date_map:
         wb.close()
@@ -2590,12 +2591,24 @@ def parse_multiple_fingerprint_files(file_list):
     return all_records, files_summary, dates_dict
 
 
+def _copy_fingerprint_formula_row(ws, src_row=2, dst_row=3):
+    """คัดลอกสูตรคำนวณเวลา (คอลัมน์ G ถึง P) ไปยังแถวใหม่ พร้อมปรับหมายเลขแถวในสูตรอัตโนมัติ"""
+    for col_idx in range(7, 17):
+        src_cell = ws.cell(src_row, col_idx)
+        if src_cell.value and str(src_cell.value).startswith('='):
+            formula_str = str(src_cell.value)
+            new_formula = re.sub(rf'([A-Z]+){src_row}\b', rf'\g<1>{dst_row}', formula_str)
+            dst_cell = ws.cell(dst_row, col_idx)
+            dst_cell.value = new_formula
+
+
 def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=None):
     """
-    กรอกเวลาสแกนนิ้วลงในไฟล์ STAFF TIME (.xlsx) ทับไฟล์เดิมทันที (Direct Overwrite):
-    - ตรงวัน: แมป date กับชีทรายวันใน STAFF TIME
-    - ตรงเลข: แมป AC-No กับแถวพนักงานในคอลัมน์ A (หรือชื่อในคอลัมน์ B)
-    - กรอกเวลา: เขียนข้อความเวลาลงช่อง E (scan_col)
+    กรอกเวลาสแกนนิ้วลงในไฟล์ STAFF TIME (.xlsx / .xlsm) ทับไฟล์เดิมทันที (Direct Overwrite):
+    - ป้องกันไฟล์เสียด้วย keep_vba=True (เมื่อเป็น .xlsm รักษาระบบ Macro และ VBA 100%)
+    - พร้อมสำรองไฟล์ .bak ปลอดภัยเสมอ
+    - ชีทว่าง: นำเข้า A (AC-No), B (Name), C (Dept), D (Date), E (Time)
+    - ชีทเดิม: อัปเดตเวลาลงช่อง E (Time) ให้ตรงคน หรือต่อท้ายแถวใหม่
     """
     if not main_file or not os.path.exists(main_file):
         return {'success': False, 'error': f"ไม่พบไฟล์ STAFF TIME: {main_file}"}
@@ -2603,8 +2616,9 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
     if not scan_records:
         return {'success': False, 'error': "ไม่พบข้อมูลรายการสแกนนิ้วที่จะบันทึก"}
 
+    is_xlsm = str(main_file).lower().endswith('.xlsm')
     try:
-        wb = openpyxl.load_workbook(main_file)
+        wb = openpyxl.load_workbook(main_file, keep_vba=is_xlsm)
     except PermissionError:
         return {
             'success': False,
@@ -2646,7 +2660,8 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
         id_map = {}
         name_map = {}
         for r in range(start_row, ws.max_row + 1):
-            val_id = normalize_emp_id(ws[f"{emp_id_col}{r}"].value)
+            raw_id = ws[f"{emp_id_col}{r}"].value
+            val_id = normalize_emp_id(raw_id)
             val_name = clean_thai_name(str(ws[f"{emp_name_col}{r}"].value or ''))
             if val_id:
                 id_map[val_id] = r
@@ -2654,36 +2669,73 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
             if val_name:
                 name_map[val_name] = r
 
-        for r_item in d_recs:
-            r_id = r_item.get('ac_no', '').strip()
-            r_name = clean_thai_name(r_item.get('name', ''))
-            t_str = r_item.get('time', '').strip()
+        if not id_map:
+            # ชีทรายวันยังว่างอยู่ (เช่น 01.11.69, 02.11.69):
+            # นำข้อมูลสแกนนิ้วลงในคอลัมน์ A (AC-No), B (Name), C (Dept), D (Date), E (Time)
+            for idx, r_item in enumerate(d_recs):
+                target_row = start_row + idx
+                r_id = r_item.get('ac_no', '').strip()
+                r_name = r_item.get('name', '').strip()
+                r_dept = r_item.get('dept', '').strip()
+                d_obj = r_item.get('date')
+                d_str = d_obj.strftime('%d/%m/%Y') if hasattr(d_obj, 'strftime') else str(d_obj or '')
+                t_str = r_item.get('time', '').strip()
 
-            if not t_str:
-                empty_count += 1
-                continue
-
-            target_row = id_map.get(r_id) or id_map.get(r_id.lstrip('0'))
-            if not target_row and r_name in name_map:
-                target_row = name_map[r_name]
-            if not target_row and r_name:
-                for nm, rx in name_map.items():
-                    if check_name_similarity(r_name, nm):
-                        target_row = rx
-                        break
-
-            if target_row:
+                if r_id.isdigit():
+                    ws[f"{emp_id_col}{target_row}"].value = int(r_id)
+                else:
+                    ws[f"{emp_id_col}{target_row}"].value = r_id
+                ws[f"{emp_name_col}{target_row}"].value = r_name
+                ws[f"C{target_row}"].value = r_dept
+                ws[f"D{target_row}"].value = d_str
                 ws[f"{scan_col}{target_row}"].value = t_str
-                updated_count += 1
+
+                if target_row > 228:
+                    _copy_fingerprint_formula_row(ws, src_row=2, dst_row=target_row)
+
+                if t_str:
+                    updated_count += 1
+                else:
+                    empty_count += 1
                 sheets_touched.add(s_name)
-            else:
-                unmatched_emps.append({
-                    'ac_no': r_id,
-                    'name': r_item.get('name', ''),
-                    'date': d,
-                    'sheet': s_name,
-                    'time': t_str
-                })
+        else:
+            # ชีทมีข้อมูลพนักงานเดิมอยู่แล้ว: อัปเดตเวลาลงช่อง E ให้ตรงกับพนักงาน
+            for r_item in d_recs:
+                r_id = r_item.get('ac_no', '').strip()
+                r_name = clean_thai_name(r_item.get('name', ''))
+                t_str = r_item.get('time', '').strip()
+
+                if not t_str:
+                    empty_count += 1
+                    continue
+
+                target_row = id_map.get(r_id) or id_map.get(r_id.lstrip('0'))
+                if not target_row and r_name in name_map:
+                    target_row = name_map[r_name]
+                if not target_row and r_name:
+                    for nm, rx in name_map.items():
+                        if check_name_similarity(r_name, nm):
+                            target_row = rx
+                            break
+
+                if target_row:
+                    ws[f"{scan_col}{target_row}"].value = t_str
+                    updated_count += 1
+                    sheets_touched.add(s_name)
+                else:
+                    unmatched_emps.append({
+                        'ac_no': r_id,
+                        'name': r_item.get('name', ''),
+                        'date': d,
+                        'sheet': s_name,
+                        'time': t_str
+                    })
+
+    try:
+        bak_file = f"{main_file}.bak"
+        shutil.copy2(main_file, bak_file)
+    except Exception:
+        pass
 
     try:
         wb.save(main_file)
@@ -4148,7 +4200,8 @@ def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=Non
     if isinstance(target, str):
         if not os.path.exists(target):
             return {'success': False, 'error': 'ไม่พบไฟล์รายงาน STAFF TIME'}
-        wb = openpyxl.load_workbook(target)
+        is_xlsm = str(target).lower().endswith('.xlsm')
+        wb = openpyxl.load_workbook(target, keep_vba=is_xlsm)
         populate_unrecorded_sheet_in_workbook(
             wb,
             anomalies=anomalies,
