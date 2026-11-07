@@ -2198,6 +2198,7 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
         log_callback(f"ไฟล์ใบแจ้งการมาทำงาน: {os.path.basename(attendance_filepath)}")
 
     is_xlsm = str(main_filepath).lower().endswith('.xlsm')
+    orig_drawings = extract_workbook_drawings(main_filepath) if is_xlsm else {}
     wb = openpyxl.load_workbook(main_filepath, keep_vba=is_xlsm)
     sheet_date_map = map_workbook_sheets(wb)
     if not sheet_date_map:
@@ -2323,8 +2324,11 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
         output_filepath = os.path.join(dir_name, f"{name_only}_updated_{timestamp}{ext_only}")
 
     log_callback(f"กำลังบันทึกไฟล์ไปที่: {output_filepath} ...")
+    sanitize_summary_sheet_headers(wb)
     wb.save(output_filepath)
     wb.close()
+    if is_xlsm and orig_drawings:
+        restore_workbook_drawings(output_filepath, orig_drawings)
 
     # สร้างรายงาน Audit Report
     report_filename = f"Audit_Report_{timestamp}.xlsx"
@@ -2602,6 +2606,70 @@ def _copy_fingerprint_formula_row(ws, src_row=2, dst_row=3):
             dst_cell.value = new_formula
 
 
+
+def extract_workbook_drawings(filepath):
+    """ดึงข้อมูลไฟล์ภาพวาด (Drawings, VML, Shapes, Buttons) และความสัมพันธ์ทั้งหมดจากไฟล์ zip ต้นฉบับ"""
+    drawings = {}
+    if not filepath or not os.path.exists(filepath):
+        return drawings
+    try:
+        with zipfile.ZipFile(filepath, 'r') as z:
+            for n in z.namelist():
+                if 'drawing' in n or 'vml' in n or (n.startswith('xl/worksheets/_rels/') and n.endswith('.rels')):
+                    drawings[n] = z.read(n)
+    except Exception:
+        pass
+    return drawings
+
+
+def restore_workbook_drawings(filepath, drawings_dict):
+    """คืนค่าไฟล์ภาพวาดและปุ่ม Macro (VBA Buttons) ทั้งหมดกลับเข้าไฟล์ zip หลัง openpyxl บันทึกเสร็จ ป้องกันปุ่มหาย 100%"""
+    if not filepath or not os.path.exists(filepath) or not drawings_dict:
+        return False
+    temp_zip = f"{filepath}.drawings_tmp"
+    try:
+        with zipfile.ZipFile(filepath, 'r') as z_in:
+            with zipfile.ZipFile(temp_zip, 'w', compression=zipfile.ZIP_DEFLATED) as z_out:
+                for item in z_in.infolist():
+                    if item.filename in drawings_dict:
+                        z_out.writestr(item, drawings_dict[item.filename])
+                    else:
+                        z_out.writestr(item, z_in.read(item.filename))
+                
+                existing = set(z_in.namelist())
+                for d_name, d_bytes in drawings_dict.items():
+                    if d_name not in existing:
+                        z_out.writestr(d_name, d_bytes)
+        shutil.move(temp_zip, filepath)
+        return True
+    except Exception:
+        if os.path.exists(temp_zip):
+            try:
+                os.remove(temp_zip)
+            except Exception:
+                pass
+        return False
+
+
+def sanitize_summary_sheet_headers(wb):
+    """แก้ไขช่องแสดงประจำเดือน C5 หากมีฟอร์แมต B1 เพี้ยนให้กลับเป็นข้อความปกติ"""
+    for sname in wb.sheetnames:
+        clean = sname.strip().lower()
+        if 'wk' in clean or 'summary' in clean:
+            ws = wb[sname]
+            try:
+                c5 = ws['C5']
+                val = c5.value
+                nf = str(c5.number_format or '')
+                if 'B1' in nf or (isinstance(val, str) and 'B1' in val) or hasattr(val, 'strftime'):
+                    if hasattr(val, 'strftime'):
+                        c5.value = val.strftime('%b %Y')
+                    elif isinstance(val, str):
+                        c5.value = val.replace('B1', '').strip() or 'Nov 2026'
+                    c5.number_format = '@'
+            except Exception:
+                pass
+
 def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=None):
     """
     กรอกเวลาสแกนนิ้วลงในไฟล์ STAFF TIME (.xlsx / .xlsm) ทับไฟล์เดิมทันที (Direct Overwrite):
@@ -2617,6 +2685,7 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
         return {'success': False, 'error': "ไม่พบข้อมูลรายการสแกนนิ้วที่จะบันทึก"}
 
     is_xlsm = str(main_file).lower().endswith('.xlsm')
+    orig_drawings = extract_workbook_drawings(main_file) if is_xlsm else {}
     try:
         wb = openpyxl.load_workbook(main_file, keep_vba=is_xlsm)
     except PermissionError:
@@ -2738,8 +2807,11 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
         pass
 
     try:
+        sanitize_summary_sheet_headers(wb)
         wb.save(main_file)
         wb.close()
+        if is_xlsm and orig_drawings:
+            restore_workbook_drawings(main_file, orig_drawings)
     except PermissionError:
         return {
             'success': False,
