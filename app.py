@@ -6137,14 +6137,14 @@ class ModernCustomTkinterApp:
         # ตัวแปรฟอนต์มาตรฐานสำหรับระบบ Senior-Friendly Dynamic Font Scaler (UI/UX Pro Max)
         # ใช้ Native True Vector Bold ป้องกัน GDI Synthetic Bolding ทับซ้อนหรือทำลายสระภาษาไทย
         self.font_title = ctk.CTkFont(family=self.font_family_bold, size=35)
-        self.font_h2 = ctk.CTkFont(family=self.font_family_bold, size=22)
+        self.font_h2 = ctk.CTkFont(family=self.font_family_bold, size=24)
         self.font_body = ctk.CTkFont(family=self.font_family, size=20)
         self.font_btn = ctk.CTkFont(family=self.font_family_bold, size=20)
-        self.font_sm = ctk.CTkFont(family=self.font_family_bold, size=17)
+        self.font_sm = ctk.CTkFont(family=self.font_family_bold, size=19)
         self.font_cta = ctk.CTkFont(family=self.font_family_bold, size=24)
-        self.font_util = ctk.CTkFont(family=self.font_family_bold, size=15)
-        self.font_step_title = ctk.CTkFont(family=self.font_family_bold, size=16)
-        self.font_step_sub = ctk.CTkFont(family=self.font_family, size=14)
+        self.font_util = ctk.CTkFont(family=self.font_family_bold, size=17)
+        self.font_step_title = ctk.CTkFont(family=self.font_family_bold, size=19)
+        self.font_step_sub = ctk.CTkFont(family=self.font_family, size=17)
         self.font_log_normal = ctk.CTkFont(family=self.font_family, size=18)
         self.font_log_bold = ctk.CTkFont(family=self.font_family_bold, size=18)
 
@@ -6226,17 +6226,17 @@ class ModernCustomTkinterApp:
         """คำนวณและอัปเดตขนาดตัวอักษรทุกตัวแปรฟอนต์แบบเรียลไทม์ (Senior-Friendly) พร้อมปรับความยาวข้อความไม่ให้ล้นกรอบ"""
         self.font_scale = scale
         self.font_title.configure(size=int(35 * scale))
-        self.font_h2.configure(size=int(22 * scale))
+        self.font_h2.configure(size=int(24 * scale))
         self.font_body.configure(size=int(20 * scale))
         self.font_btn.configure(size=int(20 * scale))
-        self.font_sm.configure(size=int(17 * scale))
+        self.font_sm.configure(size=int(19 * scale))
         self.font_cta.configure(size=int(24 * scale))
         if hasattr(self, 'font_util'):
-            self.font_util.configure(size=int(15 * scale))
+            self.font_util.configure(size=int(17 * scale))
         if hasattr(self, 'font_step_title'):
-            self.font_step_title.configure(size=int(16 * scale))
+            self.font_step_title.configure(size=int(19 * scale))
         if hasattr(self, 'font_step_sub'):
-            self.font_step_sub.configure(size=int(14 * scale))
+            self.font_step_sub.configure(size=int(17 * scale))
         if hasattr(self, 'font_log_normal'):
             self.font_log_normal.configure(size=int(18 * scale))
         if hasattr(self, 'font_log_bold'):
@@ -6314,10 +6314,11 @@ class ModernCustomTkinterApp:
 
     def setup_ui(self):
         self.root.grid_columnconfigure(0, weight=1)
-        self.root.grid_rowconfigure(0, weight=0)  # Slim Unified Fluent Command Header
-        self.root.grid_rowconfigure(1, weight=1)  # Main Split Studio Container
-        self.root.grid_rowconfigure(2, weight=0)  # Slim Footer Bar
-        
+        self.root.grid_rowconfigure(0, weight=0)  # Tier 1: Brand & System Utilities
+        self.root.grid_rowconfigure(1, weight=0)  # Tier 2: Dedicated Navigation Command Bar (Full Width, Never Clips!)
+        self.root.grid_rowconfigure(2, weight=1)  # Main Adaptive Bento Workspace
+        self.root.grid_rowconfigure(3, weight=0)  # Slim Footer Bar
+
         # สีธีม Microsoft Fluent 2 Adaptive Dual-Mode
         self.color_canvas = COLOR_APP_BG
         self.color_card_bg = COLOR_SURFACE
@@ -6325,49 +6326,47 @@ class ModernCustomTkinterApp:
         self.color_subtle_surface = COLOR_SUBTLE_SURFACE
         self.color_border = COLOR_BORDER
         self.color_border_subtle = COLOR_BORDER
-        
+
         self.color_text_primary = COLOR_TEXT_PRIMARY
         self.color_text_muted = COLOR_TEXT_SECONDARY
         self.color_text_secondary = COLOR_TEXT_SECONDARY
-        
+
         self.color_primary = COLOR_ACCENT
         self.color_primary_hover = COLOR_ACCENT_HOVER
         self.color_accent = COLOR_ACCENT
         self.color_accent_hover = COLOR_ACCENT_HOVER
-        
+
         self.color_emerald = COLOR_SUCCESS
         self.color_emerald_hover = COLOR_SUCCESS_HOVER
         self.color_warning = COLOR_WARNING
         self.color_error = COLOR_ERROR
-        
+
         self.color_console_bg = COLOR_CONSOLE_BG
         self.color_console_text = COLOR_CONSOLE_TEXT
-        
+
         # Backward compatibility aliases
         self.color_navy = COLOR_SURFACE
         self.color_pineapple = COLOR_SUCCESS
         self.color_coconut = COLOR_SUCCESS
         self.color_text_dark = COLOR_TEXT_PRIMARY
 
-        # -------------------------------------------------------------
-        # 1. แถบหัวเรื่องสไตล์ Microsoft Fluent 2 Header (Adaptive Command Bar)
-        # -------------------------------------------------------------
-        header_frame = ctk.CTkFrame(
+        # =============================================================
+        # TIER 1: แถบอัตลักษณ์แบรนด์ & ตัวควบคุมระบบ (Top Brand & Utility Bar)
+        # =============================================================
+        header_top = ctk.CTkFrame(
             self.root, 
             corner_radius=0, 
             fg_color=self.color_glass_header,
-            border_width=1,
-            border_color=self.color_border_subtle,
-            height=68
+            border_width=0,
+            height=54
         )
-        header_frame.grid(row=0, column=0, sticky="ew")
-        header_frame.grid_columnconfigure(0, weight=0) # Left Brand
-        header_frame.grid_columnconfigure(1, weight=1) # Center Nav Pills
-        header_frame.grid_columnconfigure(2, weight=0) # Right Utility
+        header_top.grid(row=0, column=0, sticky="ew")
+        header_top.grid_columnconfigure(0, weight=1) # Left Brand
+        header_top.grid_columnconfigure(1, weight=0) # Right Utility
 
-        # 1.1 ฝั่งซ้าย: อัตลักษณ์แบรนด์แบบมินิมอล (โลโก้ CN ไร้กรอบการ์ด)
-        brand_box = ctk.CTkFrame(header_frame, fg_color="transparent")
-        brand_box.grid(row=0, column=0, sticky="w", padx=(16, 10), pady=10)
+        # 1.1 ฝั่งซ้าย: โลโก้ CN และชื่อโปรแกรม
+        brand_box = ctk.CTkFrame(header_top, fg_color="transparent")
+        brand_box.grid(row=0, column=0, sticky="w", padx=(18, 10), pady=6)
 
         if self.cnt_logo_img:
             lbl_logo = ctk.CTkLabel(brand_box, text="", image=self.cnt_logo_img, fg_color="transparent")
@@ -6390,138 +6389,26 @@ class ModernCustomTkinterApp:
         lbl_ver_badge = ctk.CTkLabel(
             brand_title_row,
             text=f"v{APP_VERSION}",
-            font=ctk.CTkFont(family=self.font_family_bold, size=13),
+            font=ctk.CTkFont(family=self.font_family_bold, size=15),
             fg_color=("#EFF6FF", "#1E293B"),
             text_color=self.color_primary,
             corner_radius=6,
-            height=24,
-            width=60
+            height=26,
+            width=68
         )
         lbl_ver_badge.pack(side="left")
 
         lbl_company = ctk.CTkLabel(
             brand_text_box,
             text="CHRISTIANI & NIELSEN (THAI) PCL.",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=15),
             text_color=self.color_text_muted
         )
         lbl_company.pack(anchor="w", pady=(1, 0))
 
-        # 1.2 กึ่งกลาง: Fluent 2 Segmented Navigation Pills
-        nav_center_box = ctk.CTkFrame(header_frame, fg_color="transparent")
-        nav_center_box.grid(row=0, column=1, sticky="nsew", pady=10)
-
-        nav_segmented = ctk.CTkFrame(
-            nav_center_box,
-            fg_color=self.color_subtle_surface,
-            corner_radius=8,
-            border_width=1,
-            border_color=self.color_border
-        )
-        nav_segmented.pack(expand=True)
-
-        btn_manual = ctk.CTkButton(
-            nav_segmented,
-            text="📖 คู่มือ",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_text_primary,
-            width=70,
-            height=38,
-            corner_radius=6,
-            command=self.open_manual
-        )
-        btn_manual.pack(side="left", padx=2, pady=2)
-
-        btn_import_scan = ctk.CTkButton(
-            nav_segmented,
-            text="📥 สแกนนิ้ว",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_text_primary,
-            width=90,
-            height=38,
-            corner_radius=6,
-            command=self.open_fingerprint_importer
-        )
-        btn_import_scan.pack(side="left", padx=2, pady=2)
-
-        btn_analytics = ctk.CTkButton(
-            nav_segmented,
-            text="📊 สถิติ",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_text_primary,
-            width=68,
-            height=38,
-            corner_radius=6,
-            command=self.open_analytics
-        )
-        btn_analytics.pack(side="left", padx=2, pady=2)
-
-        btn_anomaly = ctk.CTkButton(
-            nav_segmented,
-            text="⚠️ ตรวจผิดปกติ",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_warning,
-            width=106,
-            height=38,
-            corner_radius=6,
-            command=self.open_anomaly_dialog
-        )
-        btn_anomaly.pack(side="left", padx=2, pady=2)
-
-        btn_inspector = ctk.CTkButton(
-            nav_segmented,
-            text="🔍 ตรวจรายคน",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_text_primary,
-            width=96,
-            height=38,
-            corner_radius=6,
-            command=self.open_inspector
-        )
-        btn_inspector.pack(side="left", padx=2, pady=2)
-
-        btn_cntiweb = ctk.CTkButton(
-            nav_segmented,
-            text="☁️ CNTIWEB",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_emerald,
-            width=96,
-            height=38,
-            corner_radius=6,
-            command=self.open_cntiweb_sync_dialog
-        )
-        btn_cntiweb.pack(side="left", padx=2, pady=2)
-
-        btn_nav_history = ctk.CTkButton(
-            nav_segmented,
-            text="📋 ประวัติ",
-            font=self.font_sm,
-            fg_color="transparent",
-            hover_color=self.color_card_bg,
-            text_color=self.color_text_primary,
-            width=80,
-            height=38,
-            corner_radius=6,
-            command=self.open_activity_history
-        )
-        btn_nav_history.pack(side="left", padx=2, pady=2)
-        add_tooltip(btn_nav_history, "เปิดหน้าต่างประวัติการทำงานของระบบ (Activity History Log)")
-
-        # 1.3 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
-        utility_box = ctk.CTkFrame(header_frame, fg_color="transparent")
-        utility_box.grid(row=0, column=2, sticky="e", padx=(0, 16), pady=10)
+        # 1.2 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
+        utility_box = ctk.CTkFrame(header_top, fg_color="transparent")
+        utility_box.grid(row=0, column=1, sticky="e", padx=(0, 18), pady=6)
 
         self.btn_update = ctk.CTkButton(
             utility_box,
@@ -6531,13 +6418,12 @@ class ModernCustomTkinterApp:
             hover_color=self.color_primary_hover,
             text_color="#ffffff",
             height=38,
-            width=112,
+            width=116,
             corner_radius=8,
             command=self.open_updater
         )
         self.btn_update.pack(side="left", padx=(0, 6))
 
-        # สลับโหมดธีม Microsoft Fluent 2 [ระบบ | สว่าง | มืด]
         self.seg_theme = ctk.CTkSegmentedButton(
             utility_box,
             values=["ระบบ", "สว่าง", "มืด"],
@@ -6573,8 +6459,118 @@ class ModernCustomTkinterApp:
             dynamic_resizing=False
         )
         self.seg_font.pack(side="left")
-        self._update_segmented_button_colors(self.seg_theme, self.theme_mode_var.get())
-        self._update_segmented_button_colors(self.seg_font, self.font_scale_var.get())
+
+        # =============================================================
+        # TIER 2: แถบคำสั่งนำทางเต็มความกว้าง (Full-Width Navigation Command Bar)
+        # รับประกันว่าทุกปุ่มจะแสดงผลครบถ้วน 100% ไม่ถูกตัดตกหล่นหรือหายไปเมื่อย่อจอ
+        # =============================================================
+        header_nav_bar = ctk.CTkFrame(
+            self.root,
+            corner_radius=0,
+            fg_color=self.color_subtle_surface,
+            border_width=1,
+            border_color=self.color_border_subtle,
+            height=48
+        )
+        header_nav_bar.grid(row=1, column=0, sticky="ew")
+        header_nav_bar.grid_columnconfigure(0, weight=1)
+
+        nav_segmented = ctk.CTkFrame(
+            header_nav_bar,
+            fg_color="transparent"
+        )
+        nav_segmented.pack(expand=True, pady=4)
+
+        btn_manual = ctk.CTkButton(
+            nav_segmented,
+            text="📖 คู่มือการใช้งาน",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#DBEAFE", "#334155"),
+            text_color=self.color_text_primary,
+            height=38,
+            corner_radius=6,
+            command=self.open_manual
+        )
+        btn_manual.pack(side="left", padx=4)
+
+        btn_import_scan = ctk.CTkButton(
+            nav_segmented,
+            text="📥 นำเข้าสแกนนิ้ว",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#DBEAFE", "#334155"),
+            text_color=self.color_text_primary,
+            height=38,
+            corner_radius=6,
+            command=self.open_fingerprint_importer
+        )
+        btn_import_scan.pack(side="left", padx=4)
+
+        btn_analytics = ctk.CTkButton(
+            nav_segmented,
+            text="📊 สถิติภาพรวม",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#DBEAFE", "#334155"),
+            text_color=self.color_text_primary,
+            height=38,
+            corner_radius=6,
+            command=self.open_analytics
+        )
+        btn_analytics.pack(side="left", padx=4)
+
+        btn_anomaly = ctk.CTkButton(
+            nav_segmented,
+            text="⚠️ ตรวจเวลาผิดปกติ",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#FEF3C7", "#3B2807"),
+            text_color=self.color_warning,
+            height=38,
+            corner_radius=6,
+            command=self.open_anomaly_dialog
+        )
+        btn_anomaly.pack(side="left", padx=4)
+
+        btn_inspector = ctk.CTkButton(
+            nav_segmented,
+            text="🔍 ตรวจสอบรายคน",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#DBEAFE", "#334155"),
+            text_color=self.color_text_primary,
+            height=38,
+            corner_radius=6,
+            command=self.open_inspector
+        )
+        btn_inspector.pack(side="left", padx=4)
+
+        btn_cntiweb = ctk.CTkButton(
+            nav_segmented,
+            text="☁️ ซิงค์ CNTIWEB",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#DCFCE7", "#14532D"),
+            text_color=self.color_emerald,
+            height=38,
+            corner_radius=6,
+            command=self.open_cntiweb_sync_dialog
+        )
+        btn_cntiweb.pack(side="left", padx=4)
+
+        btn_nav_history = ctk.CTkButton(
+            nav_segmented,
+            text="📋 ประวัติการทำงาน",
+            font=self.font_sm,
+            fg_color=self.color_card_bg,
+            hover_color=("#E2E8F0", "#384252"),
+            text_color=self.color_text_primary,
+            height=38,
+            corner_radius=6,
+            command=self.open_activity_history
+        )
+        btn_nav_history.pack(side="left", padx=4)
 
         add_tooltip(btn_manual, "เปิดคู่มือการใช้งานระบบ บันทึกเวลาและการประมวลผลการลาอย่างละเอียด")
         add_tooltip(btn_import_scan, "นำเข้าไฟล์สแกนลายนิ้วมือ (.csv / .xlsx) หลายไฟล์พร้อมกัน และกรอกเวลาลงชีทรายวันของไฟล์ STAFF TIME อัตโนมัติ")
@@ -6582,6 +6578,7 @@ class ModernCustomTkinterApp:
         add_tooltip(btn_anomaly, "เปิดระบบวิเคราะห์เวลาผิดปกติ (ขาดสแกนขาเดียว / ไม่พบสแกนและไม่ลา)")
         add_tooltip(btn_inspector, "เปิดระบบตรวจสอบประวัติเวลาทำงานและข้อมูลย้อนหลังรายบุคคล")
         add_tooltip(btn_cntiweb, "ซิงค์ข้อมูลวันลาอนุมัติและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
+        add_tooltip(btn_nav_history, "เปิดหน้าต่างบันทึกประวัติการทำงานของระบบ (Activity History Log)")
         add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดจาก GitHub")
         add_tooltip(self.seg_theme, "สลับโหมดการแสดงผล (ระบบ Windows • สว่าง Light • มืด Dark)")
         add_tooltip(self.seg_font, "ปรับขนาดตัวอักษรทั้งโปรแกรม (100% ปกติ | 115% กลาง | 125% ใหญ่พิเศษเพื่อความสบายตา)")
@@ -6590,7 +6587,7 @@ class ModernCustomTkinterApp:
         # 2. พื้นที่หลัก: Microsoft Fluent 2 Adaptive Bento Workspace
         # -------------------------------------------------------------
         self.split_container = ctk.CTkFrame(self.root, fg_color=self.color_canvas, corner_radius=0)
-        self.split_container.grid(row=1, column=0, sticky="nsew")
+        self.split_container.grid(row=2, column=0, sticky="nsew")
         self.split_container.grid_columnconfigure(0, weight=0, minsize=485)  # Left Source Files Hub
         self.split_container.grid_columnconfigure(1, weight=1)               # Right Bento Interactive Stage
         self.split_container.grid_rowconfigure(0, weight=1)
@@ -7224,7 +7221,7 @@ class ModernCustomTkinterApp:
         # 3. แถบล่างสุดแสดงเครดิตผู้พัฒนาและเบอร์ติดต่อ (Slim macOS Light Footer Bar)
         # -------------------------------------------------------------
         footer_bar = ctk.CTkFrame(self.root, fg_color=self.color_canvas, border_width=1, border_color=self.color_border_subtle, corner_radius=0, height=36)
-        footer_bar.grid(row=2, column=0, sticky="ew")
+        footer_bar.grid(row=3, column=0, sticky="ew")
         footer_bar.grid_columnconfigure(0, weight=1)
         footer_bar.grid_columnconfigure(1, weight=1)
 
@@ -8293,34 +8290,40 @@ class ModernCustomTkinterApp:
 def main():
     root = ctk.CTk()
 
-    splash_path = get_resource_path(os.path.join("assets", "splash_game_art.jpg"))
+    splash_path = get_resource_path(os.path.join("assets", "splash_game_art_640.jpg"))
+    if not os.path.exists(splash_path):
+        splash_path = get_resource_path(os.path.join("assets", "splash_game_art.jpg"))
     has_splash = os.path.exists(splash_path)
 
     if has_splash:
         try:
-            root.attributes("-alpha", 0.0)
+            root.withdraw()
         except Exception:
             pass
 
-    app = ModernCustomTkinterApp(root)
+        app_holder = {}
 
-    if has_splash:
-        def show_main():
+        def init_app_background():
+            app_holder['app'] = ModernCustomTkinterApp(root)
+
+        def on_splash_finish():
             try:
+                root.deiconify()
                 root.attributes("-alpha", 1.0)
                 root.lift()
                 root.focus_force()
             except Exception:
                 pass
-        GameSplashScreen(root, splash_path, on_finish=show_main)
+
+        # เปิดหน้าต่าง Splash Screen ทันทีใน 50ms แรก
+        splash = GameSplashScreen(root, splash_path, on_finish=on_splash_finish)
+
+        # โหลดตัวโปรแกรมหลักในพื้นหลังอย่างราบรื่น
+        root.after(80, init_app_background)
     else:
-        try:
-            root.attributes("-alpha", 1.0)
-        except Exception:
-            pass
+        app = ModernCustomTkinterApp(root)
 
     root.mainloop()
 
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
