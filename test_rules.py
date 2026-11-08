@@ -31,7 +31,8 @@ from app import (
     normalize_emp_id,
     read_fingerprint_file,
     parse_multiple_fingerprint_files,
-    inject_fingerprint_scans_to_workbook
+    inject_fingerprint_scans_to_workbook,
+    merge_scan_times
 )
 
 
@@ -682,6 +683,88 @@ def test_multi_day_leave_holiday_and_sunday_skipping():
         assert 'Q2' in updates and updates['Q2'] == 'อ'
 
     wb.close()
+
+
+
+def test_single_file_multi_day_fingerprint_distribution():
+    """
+    ทดสอบกรณีไฟล์สแกนนิ้วมีเพียงไฟล์เดียว แต่มีข้อมูลหลายวัน (Single File, Multi-Day):
+    1. ตรวจสอบว่าระบบอ่านวันที่ของแต่ละแถวและกระจายลงชีทรายวันที่ตรงกันได้อย่างแม่นยำ
+    2. ตรวจสอบการรวมเวลา (merge_scan_times) กรณีมีหลายแถวของคนเดียวกันในวันเดียวกัน (เช่น เข้า-ออกคนละแถว)
+    """
+    import tempfile, os, openpyxl
+    import pandas as pd
+    from datetime import date
+
+    # 1. ทดสอบฟังก์ชัน merge_scan_times
+    assert merge_scan_times("07:22", "18:35") == "07:22 18:35"
+    assert merge_scan_times("07:22 18:35", "07:22") == "07:22 18:35"
+    assert merge_scan_times("ไม่ได้แสกน", "07:22 18:35") == "07:22 18:35"
+    assert merge_scan_times(None, "07:22") == "07:22"
+    assert merge_scan_times("07:22", "12:00") == "07:22 12:00"
+
+    # 2. จำลองไฟล์สแกนนิ้วไฟล์เดียว แต่มี 3 วัน (01.11.26, 02.11.26, 03.11.26)
+    # และมีกรณีพนักงาน 2396 สแกนเข้าและออกคนละแถวในวันเดียวกัน
+    sample_csv = (
+        "AC-No,Name,Department,Date,Time\n"
+        "2396,วิบูลย์ศักดิ์ ตันติเ,Staff 1856,01/11/2026,07:22\n"
+        "2396,วิบูลย์ศักดิ์ ตันติเ,Staff 1856,01/11/2026,18:35\n"
+        "3317,ธีระพงษ์ ปลื้มอารมณ์,Staff 1856,01/11/2026,08:21 18:55\n"
+        "2396,วิบูลย์ศักดิ์ ตันติเ,Staff 1856,02/11/2026,07:20 18:30\n"
+        "3317,ธีระพงษ์ ปลื้มอารมณ์,Staff 1856,02/11/2026,08:15 18:50\n"
+        "3389,บรรเจิด พุทธรัตน์,Staff 1856,03/11/2026,07:05 19:45\n"
+    )
+    with tempfile.NamedTemporaryFile('w', delete=False, suffix='.csv', encoding='utf-8') as f:
+        f.write(sample_csv)
+        csv_file = f.name
+
+    recs = read_fingerprint_file(csv_file)
+    assert len(recs) == 6, f"Expected 6 records, got {len(recs)}"
+    dates_found = set(r['date'] for r in recs)
+    assert dates_found == {date(2026, 11, 1), date(2026, 11, 2), date(2026, 11, 3)}
+
+    # 3. จำลองไฟล์ STAFF TIME ที่มี 3 ชีทรายวัน
+    wb = openpyxl.Workbook()
+    ws1 = wb.active; ws1.title = "01.11.26"
+    ws1['A1'] = 'AC-No'; ws1['B1'] = 'Name'; ws1['E1'] = 'Time'
+    ws1['A2'] = '2396'; ws1['B2'] = 'วิบูลย์ศักดิ์ ตันติเ'; ws1['E2'] = None
+    ws1['A3'] = '3317'; ws1['B3'] = 'ธีระพงษ์ ปลื้มอารมณ์'; ws1['E3'] = 'ไม่ได้แสกน'
+
+    ws2 = wb.create_sheet("02.11.26")
+    ws2['A1'] = 'AC-No'; ws2['B1'] = 'Name'; ws2['E1'] = 'Time'
+    ws2['A2'] = '2396'; ws2['B2'] = 'วิบูลย์ศักดิ์ ตันติเ'; ws2['E2'] = None
+    ws2['A3'] = '3317'; ws2['B3'] = 'ธีระพงษ์ ปลื้มอารมณ์'; ws2['E3'] = None
+
+    ws3 = wb.create_sheet("03.11.26")
+    ws3['A1'] = 'AC-No'; ws3['B1'] = 'Name'; ws3['E1'] = 'Time'
+    ws3['A2'] = '3389'; ws3['B2'] = 'บรรเจิด พุทธรัตน์'; ws3['E2'] = None
+
+    with tempfile.NamedTemporaryFile('wb', delete=False, suffix='.xlsx') as f_wb:
+        wb_file = f_wb.name
+    wb.save(wb_file)
+    wb.close()
+
+    # 4. ทดสอบฉีดข้อมูลสแกนนิ้วลงไฟล์ Excel
+    res = inject_fingerprint_scans_to_workbook(wb_file, recs)
+    assert res['success'] is True, f"Injection failed: {res.get('error')}"
+
+    # 5. เปิดไฟล์ขึ้นมาตรวจสอบความถูกต้องของแต่ละชีท
+    wb_v = openpyxl.load_workbook(wb_file)
+
+    # ชีท 01.11.26: พนักงาน 2396 ที่มี 2 แถว (เข้า 07:22, ออก 18:35) ต้องถูกรวมเป็น '07:22 18:35'
+    assert wb_v["01.11.26"]['E2'].value == "07:22 18:35", f"01.11.26 E2 got {wb_v['01.11.26']['E2'].value}"
+    assert wb_v["01.11.26"]['E3'].value == "08:21 18:55", f"01.11.26 E3 got {wb_v['01.11.26']['E3'].value}"
+
+    # ชีท 02.11.26:
+    assert wb_v["02.11.26"]['E2'].value == "07:20 18:30"
+    assert wb_v["02.11.26"]['E3'].value == "08:15 18:50"
+
+    # ชีท 03.11.26:
+    assert wb_v["03.11.26"]['E2'].value == "07:05 19:45"
+
+    wb_v.close()
+    os.remove(csv_file)
+    os.remove(wb_file)
 
 if __name__ == "__main__":
     test_checkout_time_rounding()

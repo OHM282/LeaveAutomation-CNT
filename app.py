@@ -2746,6 +2746,29 @@ def sanitize_summary_sheet_headers(wb):
             except Exception:
                 pass
 
+def merge_scan_times(existing_str, new_str):
+    """
+    รวมเวลาสแกนหลายรายการของคนเดียวกันในวันเดียวกันเข้าด้วยกัน โดยเรียงตามลำดับเวลาและตัดค่าซ้ำ
+    รองรับทั้งกรณีไฟล์สแกนมี 1 สแกนต่อแถว (เช่น สแกนเข้าและสแกนออกคนละแถว) หรือมีหลายสแกนในแถวเดียว
+    """
+    times = []
+    for s in [existing_str, new_str]:
+        if not s or str(s).lower() in ('none', 'nan', '-', 'ไม่ได้แสกน'):
+            continue
+        parts = re.findall(r'\b\d{1,2}:\d{2}\b', str(s))
+        times.extend(parts)
+    if not times:
+        return new_str or ""
+    unique_times = []
+    for t in times:
+        hh, mm = t.split(':')
+        fmt_t = f"{int(hh):02d}:{int(mm):02d}"
+        if fmt_t not in unique_times:
+            unique_times.append(fmt_t)
+    unique_times.sort()
+    return " ".join(unique_times)
+
+
 def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=None):
     """
     กรอกเวลาสแกนนิ้วลงในไฟล์ STAFF TIME (.xlsx / .xlsm) ทับไฟล์เดิมทันที (Direct Overwrite):
@@ -2817,7 +2840,22 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
         if not id_map:
             # ชีทรายวันยังว่างอยู่ (เช่น 01.11.69, 02.11.69):
             # นำข้อมูลสแกนนิ้วลงในคอลัมน์ A (AC-No), B (Name), C (Dept), D (Date), E (Time)
-            for idx, r_item in enumerate(d_recs):
+            # รวมรายการสแกนของคนเดียวกันในวันเดียวกันเข้าด้วยกันก่อน เพื่อป้องกันแถวซ้ำซ้อนกรณีมีหลายสแกนต่อคน
+            consolidated_recs = []
+            seen_recs = {}
+            for r_item in d_recs:
+                k = (r_item.get('ac_no') or '').strip() or clean_thai_name(r_item.get('name') or '')
+                if not k:
+                    consolidated_recs.append(dict(r_item))
+                    continue
+                if k not in seen_recs:
+                    c_dict = dict(r_item)
+                    seen_recs[k] = c_dict
+                    consolidated_recs.append(c_dict)
+                else:
+                    seen_recs[k]['time'] = merge_scan_times(seen_recs[k].get('time', ''), r_item.get('time', ''))
+
+            for idx, r_item in enumerate(consolidated_recs):
                 target_row = start_row + idx
                 r_id = r_item.get('ac_no', '').strip()
                 r_name = r_item.get('name', '').strip()
@@ -2864,7 +2902,8 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
                             break
 
                 if target_row:
-                    ws[f"{scan_col}{target_row}"].value = t_str
+                    cur_val = str(ws[f"{scan_col}{target_row}"].value or '').strip()
+                    ws[f"{scan_col}{target_row}"].value = merge_scan_times(cur_val, t_str) if cur_val else t_str
                     updated_count += 1
                     sheets_touched.add(s_name)
                 else:
