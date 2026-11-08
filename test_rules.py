@@ -766,6 +766,95 @@ def test_single_file_multi_day_fingerprint_distribution():
     os.remove(csv_file)
     os.remove(wb_file)
 
+
+
+def test_fluent_design_tokens_and_components():
+    from fluent_ui import FluentDesignTokens
+    light_bg = FluentDesignTokens.get("APP_BG", is_dark=False)
+    dark_bg = FluentDesignTokens.get("APP_BG", is_dark=True)
+    assert light_bg == "#F3F5F9", f"Expected #F3F5F9, got {light_bg}"
+    assert dark_bg == "#171A21", f"Expected #171A21, got {dark_bg}"
+
+    light_accent = FluentDesignTokens.get("ACCENT", is_dark=False)
+    dark_accent = FluentDesignTokens.get("ACCENT", is_dark=True)
+    assert light_accent == "#2563EB"
+    assert dark_accent == "#3B82F6"
+
+
+def test_overwrite_no_backup_safe_staging():
+    import tempfile, openpyxl, os, glob
+    from app import process_all_files
+
+    # 1. สร้าง mock STAFF TIME workbook
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "02.11.26"
+    ws['A1'] = "รหัส"
+    ws['B1'] = "ชื่อ-สกุล"
+    ws['E1'] = "สแกน"
+    ws['A2'] = "2842"
+    ws['B2'] = "นาย สิทธิศักดิ์ สายแก้ว"
+    ws['E2'] = "ไม่ได้แสกน"
+
+    with tempfile.NamedTemporaryFile('wb', delete=False, suffix='.xlsx') as f_wb:
+        main_wb_path = f_wb.name
+    wb.save(main_wb_path)
+    wb.close()
+
+    # 2. สร้าง mock Approved Leave file
+    wb_appr = openpyxl.Workbook()
+    ws_appr = wb_appr.active
+    ws_appr.title = "Report"
+    ws_appr.append(["ลำดับ", "ชื่อพนักงาน", "ประเภทการลา", "วันที่ลา", "ถึงวันที่", "จำนวนวัน"])
+    ws_appr.append(["1", "2842 นาย สิทธิศักดิ์ สายแก้ว", "ลากิจ", "2026-11-02", "2026-11-02", "1 วัน"])
+
+    with tempfile.NamedTemporaryFile('wb', delete=False, suffix='.xlsx') as f_ap:
+        appr_path = f_ap.name
+    wb_appr.save(appr_path)
+    wb_appr.close()
+
+    dir_name = os.path.dirname(main_wb_path)
+    name_only = os.path.splitext(os.path.basename(main_wb_path))[0]
+
+    # ตรวจสอบก่อนรัน: ไม่มีไฟล์ backup
+    backups_before = glob.glob(os.path.join(dir_name, f"{name_only}_backup_*.xlsx"))
+    assert len(backups_before) == 0
+
+    # 3. รันประมวลผลด้วย save_mode='overwrite_no_backup'
+    out_file, rep_file, up, sk = process_all_files(
+        main_filepath=main_wb_path,
+        approval_filepath=appr_path,
+        attendance_filepath=None,
+        save_mode='overwrite_no_backup',
+        log_callback=lambda m: None,
+        progress_callback=lambda p: None
+    )
+
+    # 4. ตรวจสอบผลลัพธ์
+    # ไฟล์ปลายทางต้องเป็น main_wb_path พอดี (เขียนทับไฟล์เดิม)
+    assert out_file == main_wb_path, f"Expected {main_wb_path}, got {out_file}"
+    assert os.path.exists(main_wb_path), "Target file must exist"
+
+    # ต้องไม่มีไฟล์ _backup_ สร้างขึ้นมา
+    backups_after = glob.glob(os.path.join(dir_name, f"{name_only}_backup_*.xlsx"))
+    assert len(backups_after) == 0, f"Expected 0 backup files, found: {backups_after}"
+
+    # ต้องไม่มีไฟล์ _staging_ ค้างอยู่
+    stagings_after = glob.glob(os.path.join(dir_name, f"{name_only}_staging_*.xlsx"))
+    assert len(stagings_after) == 0, f"Expected 0 staging files, found: {stagings_after}"
+
+    # เปิดไฟล์ตรวจสอบว่าข้อมูลถูกเขียนลงชีท 01.11.26 จริง
+    wb_res = openpyxl.load_workbook(main_wb_path)
+    val_g2 = wb_res["02.11.26"]['G2'].value
+    assert val_g2 == "ลากิจ", f"Expected 'ลากิจ', got {val_g2}"
+    wb_res.close()
+
+    # ล้างไฟล์ทดสอบ
+    os.remove(main_wb_path)
+    os.remove(appr_path)
+    if rep_file and os.path.exists(rep_file):
+        os.remove(rep_file)
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -783,4 +872,6 @@ if __name__ == "__main__":
     test_holiday_checkout_rule()
     test_fingerprint_batch_import()
     test_multi_day_leave_holiday_and_sunday_skipping()
+    test_fluent_design_tokens_and_components()
+    test_overwrite_no_backup_safe_staging()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")

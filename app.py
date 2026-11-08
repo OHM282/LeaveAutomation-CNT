@@ -59,9 +59,16 @@ import pandas as pd
 from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
 from cntiweb_dialog import CNTIWEBSyncDialog
+from fluent_ui import (
+    FluentDesignTokens,
+    ActivityHistoryDialog,
+    SmartFileCard,
+    OverwriteConfirmationDialog,
+    GameSplashScreen
+)
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 
 # -------------------------------------------------------------
@@ -2396,15 +2403,53 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
         shutil.copy2(main_filepath, backup_path)
         log_callback(f"\nสร้างไฟล์สำรองเรียบร้อย: {backup_path}")
         output_filepath = main_filepath
+        log_callback(f"กำลังบันทึกไฟล์ไปที่: {output_filepath} ...")
+        sanitize_summary_sheet_headers(wb)
+        wb.save(output_filepath)
+        wb.close()
+        if is_xlsm and orig_drawings:
+            restore_workbook_drawings(output_filepath, orig_drawings)
+    elif save_mode == 'overwrite_no_backup':
+        log_callback(f"\n⚠️ โหมดบันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup) — เริ่มกระบวนการ Safe Staging เพื่อความปลอดภัยสูงสุด...")
+        staging_filepath = os.path.join(dir_name, f"{name_only}_staging_{timestamp}{ext_only}")
+        log_callback(f"กำลังเขียนข้อมูลลงไฟล์พักข้อมูลชั่วคราว (Safe Staging): {os.path.basename(staging_filepath)} ...")
+        sanitize_summary_sheet_headers(wb)
+        wb.save(staging_filepath)
+        wb.close()
+        if is_xlsm and orig_drawings:
+            restore_workbook_drawings(staging_filepath, orig_drawings)
+
+        # ตรวจสอบความสมบูรณ์ของ staging file ก่อนแทนที่ไฟล์จริง
+        if not os.path.exists(staging_filepath) or os.path.getsize(staging_filepath) == 0:
+            raise IOError("Safe Staging ล้มเหลว: ไฟล์ชั่วคราวไม่สมบูรณ์ ยกเลิกการเขียนทับเพื่อความปลอดภัยของข้อมูล")
+
+        try:
+            # ย้ายไฟล์ staging มาเขียนทับ main_filepath แบบ atomic
+            shutil.move(staging_filepath, main_filepath)
+            output_filepath = main_filepath
+            log_callback(f"✅ บันทึกทับไฟล์ต้นฉบับสำเร็จสมบูรณ์: {main_filepath}")
+        except PermissionError:
+            if os.path.exists(staging_filepath):
+                try:
+                    os.remove(staging_filepath)
+                except Exception:
+                    pass
+            raise PermissionError(f"ไม่สามารถเขียนทับไฟล์ได้เนื่องจากไฟล์กำลังถูกเปิดใช้งานอยู่ใน Microsoft Excel\nกรุณาปิดโปรแกรม Excel ก่อน แล้วลองใหม่อีกครั้ง:\n{main_filepath}")
+        except Exception as e:
+            if os.path.exists(staging_filepath):
+                try:
+                    os.remove(staging_filepath)
+                except Exception:
+                    pass
+            raise IOError(f"เกิดข้อผิดพลาดในการเขียนทับไฟล์: {e}")
     else:
         output_filepath = os.path.join(dir_name, f"{name_only}_updated_{timestamp}{ext_only}")
-
-    log_callback(f"กำลังบันทึกไฟล์ไปที่: {output_filepath} ...")
-    sanitize_summary_sheet_headers(wb)
-    wb.save(output_filepath)
-    wb.close()
-    if is_xlsm and orig_drawings:
-        restore_workbook_drawings(output_filepath, orig_drawings)
+        log_callback(f"กำลังบันทึกไฟล์ไปที่: {output_filepath} ...")
+        sanitize_summary_sheet_headers(wb)
+        wb.save(output_filepath)
+        wb.close()
+        if is_xlsm and orig_drawings:
+            restore_workbook_drawings(output_filepath, orig_drawings)
 
     # สร้างรายงาน Audit Report
     report_filename = f"Audit_Report_{timestamp}.xlsx"
@@ -6085,6 +6130,9 @@ class ModernCustomTkinterApp:
         self.theme_mode_var = ctk.StringVar(value="ระบบ")
         self.log_entries = []
         self.current_log_filter = "all"
+        self.activity_dialog = None
+        self.current_layout_mode = "standard"
+        self.root.bind("<Configure>", self.on_window_resize)
 
         # ตัวแปรฟอนต์มาตรฐานสำหรับระบบ Senior-Friendly Dynamic Font Scaler (UI/UX Pro Max)
         # ใช้ Native True Vector Bold ป้องกัน GDI Synthetic Bolding ทับซ้อนหรือทำลายสระภาษาไทย
@@ -6456,6 +6504,21 @@ class ModernCustomTkinterApp:
         )
         btn_cntiweb.pack(side="left", padx=2, pady=2)
 
+        btn_nav_history = ctk.CTkButton(
+            nav_segmented,
+            text="📋 ประวัติ",
+            font=self.font_sm,
+            fg_color="transparent",
+            hover_color=self.color_card_bg,
+            text_color=self.color_text_primary,
+            width=80,
+            height=38,
+            corner_radius=6,
+            command=self.open_activity_history
+        )
+        btn_nav_history.pack(side="left", padx=2, pady=2)
+        add_tooltip(btn_nav_history, "เปิดหน้าต่างประวัติการทำงานของระบบ (Activity History Log)")
+
         # 1.3 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
         utility_box = ctk.CTkFrame(header_frame, fg_color="transparent")
         utility_box.grid(row=0, column=2, sticky="e", padx=(0, 16), pady=10)
@@ -6524,162 +6587,74 @@ class ModernCustomTkinterApp:
         add_tooltip(self.seg_font, "ปรับขนาดตัวอักษรทั้งโปรแกรม (100% ปกติ | 115% กลาง | 125% ใหญ่พิเศษเพื่อความสบายตา)")
 
         # -------------------------------------------------------------
-        # 2. พื้นที่หลัก: macOS Split Studio Layout (Soft Light Canvas)
+        # 2. พื้นที่หลัก: Microsoft Fluent 2 Adaptive Bento Workspace
         # -------------------------------------------------------------
-        split_container = ctk.CTkFrame(self.root, fg_color=self.color_canvas, corner_radius=0)
-        split_container.grid(row=1, column=0, sticky="nsew")
-        split_container.grid_columnconfigure(0, weight=0, minsize=485)  # Left Source Files Hub
-        split_container.grid_columnconfigure(1, weight=1)               # Right Interactive Stage
-        split_container.grid_rowconfigure(0, weight=1)
+        self.split_container = ctk.CTkFrame(self.root, fg_color=self.color_canvas, corner_radius=0)
+        self.split_container.grid(row=1, column=0, sticky="nsew")
+        self.split_container.grid_columnconfigure(0, weight=0, minsize=485)  # Left Source Files Hub
+        self.split_container.grid_columnconfigure(1, weight=1)               # Right Bento Interactive Stage
+        self.split_container.grid_rowconfigure(0, weight=1)
 
         # =============================================================
-        # 2A. แผงฝั่งซ้าย: SOURCE FILES HUB (Floating File Cards บนพื้น Soft Light)
+        # 2A. แผงฝั่งซ้าย: SOURCE FILES & INTEGRATION HUB (Bento Hub)
         # =============================================================
-        left_scroll = ctk.CTkScrollableFrame(
-            split_container,
-            width=480,
+        self.left_scroll = ctk.CTkScrollableFrame(
+            self.split_container,
+            width=485,
             corner_radius=0,
             fg_color=self.color_canvas,
             border_width=1,
             border_color=self.color_border
         )
-        left_scroll.grid(row=0, column=0, sticky="nsew", padx=0, pady=0)
-        left_scroll.grid_columnconfigure(0, weight=1)
+        self.left_scroll.grid(row=0, column=0, sticky="nsew", padx=0, pady=0)
+        self.left_scroll.grid_columnconfigure(0, weight=1)
 
         # หัวข้อแผงซ้าย
-        left_hdr = ctk.CTkFrame(left_scroll, fg_color="transparent")
+        left_hdr = ctk.CTkFrame(self.left_scroll, fg_color="transparent")
         left_hdr.pack(fill="x", padx=14, pady=(12, 8))
         lbl_src_title = ctk.CTkLabel(
             left_hdr,
-            text="📁 แหล่งไฟล์ข้อมูลนำเข้า (Source Files)",
+            text="📁 แหล่งไฟล์และข้อมูลนำเข้า (Source Files)",
             font=self.font_h2,
             text_color=self.color_text_primary
         )
         lbl_src_title.pack(anchor="w")
         lbl_src_hint = ctk.CTkLabel(
             left_hdr,
-            text="สามารถลากไฟล์มาวาง (Drag & Drop) ลงในช่องได้ทันที",
+            text="รองรับการลากไฟล์มาวาง (Drag & Drop) และเชื่อมต่อคลาวด์ CNTIWEB",
             font=ctk.CTkFont(family=self.font_family, size=13),
             text_color=self.color_text_muted
         )
         lbl_src_hint.pack(anchor="w", pady=(1, 0))
 
-        # CARD 1: ไฟล์หลัก STAFF TIME (.xlsx) - Floating White Card
-        self.card_main = ctk.CTkFrame(
-            left_scroll,
-            corner_radius=12,
-            fg_color=self.color_card_bg,
-            border_width=1,
-            border_color=self.color_border
+        # Hidden internal text entries for data binding & backward compatibility
+        self.txt_main = ctk.CTkEntry(self.left_scroll)
+        self.txt_appr = ctk.CTkEntry(self.left_scroll)
+        self.txt_att = ctk.CTkEntry(self.left_scroll)
+
+        # CARD 1: ไฟล์หลัก STAFF TIME (.xlsx, .xlsm) - Smart File Card
+        self.card_file_main = SmartFileCard(
+            self.left_scroll,
+            title_label="1. แฟ้มหลัก STAFF TIME (.xlsx, .xlsm)",
+            file_type_badge="XLSX",
+            badge_color="#2563EB",
+            on_browse=self.browse_main,
+            on_remove=self.clear_main
         )
-        self.card_main.pack(fill="x", padx=12, pady=(0, 10))
-        self.card_main.grid_columnconfigure(0, weight=1)
+        self.card_file_main.pack(fill="x", padx=12, pady=(0, 10))
 
-        c1_head = ctk.CTkFrame(self.card_main, fg_color="transparent")
-        c1_head.pack(fill="x", padx=12, pady=(8, 4))
-        
-        badge_c1 = ctk.CTkLabel(
-            c1_head,
-            text="XLSX",
-            font=self.font_sm,
-            fg_color="#EBF5FF",
-            text_color=self.color_primary,
-            corner_radius=6,
-            height=26,
-            width=52
-        )
-        badge_c1.pack(side="left", padx=(0, 8))
-
-        lbl_c1_title = ctk.CTkLabel(
-            c1_head,
-            text="1. แฟ้มหลัก STAFF TIME (.xlsx)",
-            font=self.font_btn,
-            text_color=self.color_text_primary
-        )
-        lbl_c1_title.pack(side="left")
-
-        # Chip File 1 (Soft Success Glass) - ใช้ Grid ล็อคปุ่มล้างไว้ขวาสุดเสมอ ป้องกันปุ่มหายเมื่อชื่อไฟล์ยาว
-        self.chip_main = ctk.CTkFrame(self.card_main, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=54)
-        self.chip_main.grid_columnconfigure(0, weight=0)
-        self.chip_main.grid_columnconfigure(1, weight=1)
-        self.chip_main.grid_columnconfigure(2, weight=0)
-        self.chip_main.grid_rowconfigure(0, weight=1)
-
-        lbl_badge_m = ctk.CTkLabel(self.chip_main, text="✓", font=self.font_sm, fg_color=self.color_emerald, text_color="#ffffff", corner_radius=6, width=32, height=32)
-        lbl_badge_m.grid(row=0, column=0, padx=(10, 6), pady=8, sticky="w")
-
-        chip_m_text = ctk.CTkFrame(self.chip_main, fg_color="transparent")
-        chip_m_text.grid(row=0, column=1, sticky="w", pady=6)
-        self.lbl_chip_main_name = ctk.CTkLabel(chip_m_text, text="STAFF TIME.xlsx", font=self.font_btn, text_color=self.color_text_primary, anchor="w")
-        self.lbl_chip_main_name.pack(anchor="w")
-        self.lbl_chip_main_meta = ctk.CTkLabel(chip_m_text, text="0 KB • พร้อมประมวลผล", font=ctk.CTkFont(family=self.font_family, size=13), text_color=self.color_emerald, anchor="w")
-        self.lbl_chip_main_meta.pack(anchor="w")
-
-        chip_m_right = ctk.CTkFrame(self.chip_main, fg_color="transparent")
-        chip_m_right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=6)
-        btn_chg_main = ctk.CTkButton(chip_m_right, text="เปลี่ยนไฟล์", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=36, width=95, corner_radius=6, command=self.browse_main)
-        btn_chg_main.pack(side="left", padx=(0, 4))
-        btn_clr_main = ctk.CTkButton(chip_m_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=36, width=54, corner_radius=6, command=lambda: [self.txt_main.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
-        btn_clr_main.pack(side="left")
-
-        # Empty File 1 Row
-        self.c1_empty_row = ctk.CTkFrame(self.card_main, fg_color="transparent")
-        self.c1_empty_row.pack(fill="x", padx=12, pady=(2, 8))
-        self.c1_empty_row.grid_columnconfigure(0, weight=1)
-
-        self.txt_main = ctk.CTkEntry(
-            self.c1_empty_row,
-            placeholder_text="คลิกปุ่มเลือก หรือ ลากไฟล์ STAFF TIME มาวาง...",
-            font=self.font_body,
-            height=44,
-            corner_radius=8,
-            border_width=1,
-            border_color=self.color_border,
-            fg_color="#FFFFFF",
-            text_color=self.color_text_primary
-        )
-        self.txt_main.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.txt_main.bind("<KeyRelease>", lambda e: self._refresh_file_ui())
-
-        btn_browse_main = ctk.CTkButton(
-            self.c1_empty_row,
-            text="เลือกไฟล์",
-            font=self.font_btn,
-            fg_color=self.color_primary,
-            hover_color=self.color_primary_hover,
-            height=44,
-            width=110,
-            corner_radius=8,
-            command=self.browse_main
-        )
-        btn_browse_main.grid(row=0, column=1)
-
-        add_tooltip(self.txt_main, "ช่องระบุที่อยู่ไฟล์ STAFF TIME (.xlsx) - สามารถคลิกเลือกหรือลากไฟล์มาวางได้โดยตรง")
-        add_tooltip(btn_browse_main, "คลิกเพื่อค้นหาและเลือกไฟล์รายงาน STAFF TIME ประจำงวด (.xlsx)")
-
-        # CARD 2: ข้อมูลวันลา และ ใบแจ้งเวลาทำงาน - Floating White Card
-        self.card_sources = ctk.CTkFrame(
-            left_scroll,
-            corner_radius=12,
-            fg_color=self.color_card_bg,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.card_sources.pack(fill="x", padx=12, pady=(0, 10))
-        self.card_sources.grid_columnconfigure(0, weight=1)
-
-        # Bento Cloud Sync Banner (v1.4.2)
-        self.box_cloud_sync = ctk.CTkFrame(
-            self.card_sources,
+        # CARD 2: CNTIWEB Cloud Sync Bento Card
+        self.card_cloud_sync = ctk.CTkFrame(
+            self.left_scroll,
             fg_color=("#F0FDF4", "#0D281E"),
-            border_width=1,
+            border_width=1.5,
             border_color=("#86EFAC", "#1E6545"),
-            corner_radius=10
+            corner_radius=12
         )
-        self.box_cloud_sync.pack(fill="x", padx=12, pady=(10, 6))
+        self.card_cloud_sync.pack(fill="x", padx=12, pady=(0, 10))
 
-        cloud_head = ctk.CTkFrame(self.box_cloud_sync, fg_color="transparent")
-        cloud_head.pack(fill="x", padx=12, pady=(10, 2))
+        cloud_head = ctk.CTkFrame(self.card_cloud_sync, fg_color="transparent")
+        cloud_head.pack(fill="x", padx=14, pady=(10, 2))
 
         lbl_cloud_badge = ctk.CTkLabel(
             cloud_head,
@@ -6695,23 +6670,23 @@ class ModernCustomTkinterApp:
 
         lbl_cloud_title = ctk.CTkLabel(
             cloud_head,
-            text="ซิงค์ข้อมูลจาก CNTIWEB อัตโนมัติ",
+            text="ระบบซิงค์ข้อมูลตรงจาก CNTIWEB",
             font=self.font_btn,
             text_color=self.color_text_primary
         )
         lbl_cloud_title.pack(side="left")
 
         lbl_cloud_sub = ctk.CTkLabel(
-            self.box_cloud_sync,
+            self.card_cloud_sync,
             text="ดึงวันลาอนุมัติและใบแจ้งเวลาจากระบบบริษัทโดยตรง ไม่ต้องดาวน์โหลดไฟล์ Excel เอง",
             font=ctk.CTkFont(family=self.font_family, size=12),
             text_color=self.color_text_muted,
             anchor="w"
         )
-        lbl_cloud_sub.pack(anchor="w", padx=12, pady=(0, 8))
+        lbl_cloud_sub.pack(anchor="w", padx=14, pady=(0, 8))
 
         btn_cloud_sync = ctk.CTkButton(
-            self.box_cloud_sync,
+            self.card_cloud_sync,
             text="⚡ เชื่อมต่อและดึงข้อมูลจาก CNTIWEB (1-Click Sync)",
             font=self.font_btn,
             fg_color=self.color_emerald,
@@ -6720,197 +6695,34 @@ class ModernCustomTkinterApp:
             corner_radius=8,
             command=self.open_cntiweb_sync_dialog
         )
-        btn_cloud_sync.pack(fill="x", padx=12, pady=(0, 10))
+        btn_cloud_sync.pack(fill="x", padx=14, pady=(0, 10))
         add_tooltip(btn_cloud_sync, "คลิกเพื่อเปิดหน้าต่างซิงค์ข้อมูลวันลาและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
 
-        # 2.1 วันลาอนุมัติ Subcontainer
-        self.box_leave = ctk.CTkFrame(self.card_sources, fg_color="transparent")
-        self.box_leave.pack(fill="x", padx=12, pady=(6, 4))
-
-        c2_head = ctk.CTkFrame(self.box_leave, fg_color="transparent")
-        c2_head.pack(fill="x", pady=(2, 4))
-        badge_c2 = ctk.CTkLabel(c2_head, text="LEAVE", font=self.font_sm, fg_color="#FEF3C7", text_color=self.color_warning, corner_radius=6, height=26, width=54)
-        badge_c2.pack(side="left", padx=(0, 8))
-        lbl_c2_title = ctk.CTkLabel(c2_head, text="2. ข้อมูลวันลาอนุมัติ (CNTIWEB)", font=self.font_btn, text_color=self.color_text_primary)
-        lbl_c2_title.pack(side="left")
-
-        # Chip Leave - ล็อคปุ่มล้างไว้ขวาสุดเสมอ
-        self.chip_appr = ctk.CTkFrame(self.box_leave, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=54)
-        self.chip_appr.grid_columnconfigure(0, weight=0)
-        self.chip_appr.grid_columnconfigure(1, weight=1)
-        self.chip_appr.grid_columnconfigure(2, weight=0)
-        self.chip_appr.grid_rowconfigure(0, weight=1)
-
-        lbl_badge_ap = ctk.CTkLabel(self.chip_appr, text="✓", font=self.font_sm, fg_color=self.color_warning, text_color="#ffffff", corner_radius=6, width=30, height=30)
-        lbl_badge_ap.grid(row=0, column=0, padx=(10, 6), pady=8, sticky="w")
-
-        chip_ap_text = ctk.CTkFrame(self.chip_appr, fg_color="transparent")
-        chip_ap_text.grid(row=0, column=1, sticky="w", pady=6)
-        self.lbl_chip_appr_name = ctk.CTkLabel(chip_ap_text, text="อนุมัติการลา.xlsx", font=self.font_btn, text_color=self.color_text_primary, anchor="w")
-        self.lbl_chip_appr_name.pack(anchor="w")
-        self.lbl_chip_appr_meta = ctk.CTkLabel(chip_ap_text, text="0 KB • พร้อมใช้งาน", font=ctk.CTkFont(family=self.font_family, size=13), text_color=self.color_emerald, anchor="w")
-        self.lbl_chip_appr_meta.pack(anchor="w")
-
-        chip_ap_right = ctk.CTkFrame(self.chip_appr, fg_color="transparent")
-        chip_ap_right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=6)
-        btn_chg_appr = ctk.CTkButton(chip_ap_right, text="เปลี่ยนไฟล์", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=36, width=95, corner_radius=6, command=self.browse_appr)
-        btn_chg_appr.pack(side="left", padx=(0, 4))
-        btn_clr_ap = ctk.CTkButton(chip_ap_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=36, width=54, corner_radius=6, command=lambda: [self.txt_appr.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
-        btn_clr_ap.pack(side="left")
-
-        # Empty Leave
-        self.r_leave_empty = ctk.CTkFrame(self.box_leave, fg_color="transparent")
-        self.r_leave_empty.pack(fill="x", pady=(2, 4))
-        self.r_leave_empty.grid_columnconfigure(0, weight=1)
-
-        self.txt_appr = ctk.CTkEntry(
-            self.r_leave_empty,
-            placeholder_text="คลิกเลือก หรือลากไฟล์การลาที่อนุมัติมาวาง...",
-            font=self.font_body,
-            height=44,
-            corner_radius=8,
-            border_width=1,
-            border_color=self.color_border,
-            fg_color="#FFFFFF",
-            text_color=self.color_text_primary
+        # CARD 3: ข้อมูลวันลาอนุมัติ (CNTIWEB) - Smart File Card
+        self.card_file_appr = SmartFileCard(
+            self.left_scroll,
+            title_label="2. ข้อมูลวันลาอนุมัติ (CNTIWEB)",
+            file_type_badge="LEAVE",
+            badge_color="#D97706",
+            on_browse=self.browse_appr,
+            on_remove=self.clear_appr
         )
-        self.txt_appr.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.txt_appr.bind("<KeyRelease>", lambda e: self._refresh_file_ui())
+        self.card_file_appr.pack(fill="x", padx=12, pady=(0, 10))
 
-        btn_browse_appr = ctk.CTkButton(
-            self.r_leave_empty,
-            text="เลือกไฟล์",
-            font=self.font_btn,
-            fg_color=self.color_primary,
-            hover_color=self.color_primary_hover,
-            height=44,
-            width=110,
-            corner_radius=8,
-            command=self.browse_appr
+        # CARD 4: ใบแจ้งเวลาทำงาน / ลืมสแกน (ถ้ามี) - Smart File Card
+        self.card_file_att = SmartFileCard(
+            self.left_scroll,
+            title_label="3. ใบแจ้งเวลาทำงาน / ลืมสแกน (ถ้ามี)",
+            file_type_badge="ATT",
+            badge_color="#10B981",
+            on_browse=self.browse_att,
+            on_remove=self.clear_att
         )
-        btn_browse_appr.grid(row=0, column=1)
+        self.card_file_att.pack(fill="x", padx=12, pady=(0, 10))
 
-        # 2.2 ใบแจ้งเวลาทำงาน Subcontainer
-        self.box_att = ctk.CTkFrame(self.card_sources, fg_color="transparent")
-        self.box_att.pack(fill="x", padx=12, pady=(4, 8))
-
-        c3_head = ctk.CTkFrame(self.box_att, fg_color="transparent")
-        c3_head.pack(fill="x", pady=(2, 4))
-        badge_c3 = ctk.CTkLabel(c3_head, text="ATT", font=self.font_sm, fg_color="#EBF5FF", text_color=self.color_primary, corner_radius=6, height=26, width=48)
-        badge_c3.pack(side="left", padx=(0, 8))
-        lbl_c3_title = ctk.CTkLabel(c3_head, text="3. ใบแจ้งเวลาทำงาน / ลืมสแกน (ถ้ามี)", font=self.font_btn, text_color=self.color_text_primary)
-        lbl_c3_title.pack(side="left")
-
-        # Chip Attendance - ล็อคปุ่มล้างไว้ขวาสุดเสมอ
-        self.chip_att = ctk.CTkFrame(self.box_att, fg_color=("#F4FBF7", "#163326"), border_width=1, border_color=("#B4E3CA", "#1E6545"), corner_radius=10, height=54)
-        self.chip_att.grid_columnconfigure(0, weight=0)
-        self.chip_att.grid_columnconfigure(1, weight=1)
-        self.chip_att.grid_columnconfigure(2, weight=0)
-        self.chip_att.grid_rowconfigure(0, weight=1)
-
-        lbl_badge_at = ctk.CTkLabel(self.chip_att, text="✓", font=self.font_sm, fg_color=self.color_emerald, text_color="#ffffff", corner_radius=6, width=30, height=30)
-        lbl_badge_at.grid(row=0, column=0, padx=(10, 6), pady=8, sticky="w")
-
-        chip_at_text = ctk.CTkFrame(self.chip_att, fg_color="transparent")
-        chip_at_text.grid(row=0, column=1, sticky="w", pady=6)
-        self.lbl_chip_att_name = ctk.CTkLabel(chip_at_text, text="ใบแจ้งการมาทำงาน.xlsx", font=self.font_btn, text_color=self.color_text_primary, anchor="w")
-        self.lbl_chip_att_name.pack(anchor="w")
-        self.lbl_chip_att_meta = ctk.CTkLabel(chip_at_text, text="0 KB • พร้อมใช้งาน", font=ctk.CTkFont(family=self.font_family, size=13), text_color=self.color_emerald, anchor="w")
-        self.lbl_chip_att_meta.pack(anchor="w")
-
-        chip_at_right = ctk.CTkFrame(self.chip_att, fg_color="transparent")
-        chip_at_right.grid(row=0, column=2, sticky="e", padx=(4, 10), pady=6)
-        btn_chg_att = ctk.CTkButton(chip_at_right, text="เปลี่ยนไฟล์", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_primary, border_width=1, border_color=self.color_border, height=36, width=95, corner_radius=6, command=self.browse_att)
-        btn_chg_att.pack(side="left", padx=(0, 4))
-        btn_clr_at = ctk.CTkButton(chip_at_right, text="ล้าง", font=self.font_sm, fg_color=("#F0F2F6", "#2D3542"), hover_color=("#E2E8F0", "#3B4658"), text_color=self.color_text_muted, border_width=1, border_color=self.color_border, height=36, width=54, corner_radius=6, command=lambda: [self.txt_att.delete(0, 'end'), self.save_current_settings(), self._refresh_file_ui()])
-        btn_clr_at.pack(side="left")
-
-        # Empty Attendance
-        self.r_att_empty = ctk.CTkFrame(self.box_att, fg_color="transparent")
-        self.r_att_empty.pack(fill="x", pady=(2, 4))
-        self.r_att_empty.grid_columnconfigure(0, weight=1)
-
-        self.txt_att = ctk.CTkEntry(
-            self.r_att_empty,
-            placeholder_text="คลิกเลือก หรือลากไฟล์ใบแจ้งเวลาทำงานมาวาง...",
-            font=self.font_body,
-            height=44,
-            corner_radius=8,
-            border_width=1,
-            border_color=self.color_border,
-            fg_color="#FFFFFF",
-            text_color=self.color_text_primary
-        )
-        self.txt_att.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.txt_att.bind("<KeyRelease>", lambda e: self._refresh_file_ui())
-
-        btn_browse_att = ctk.CTkButton(
-            self.r_att_empty,
-            text="เลือกไฟล์",
-            font=self.font_btn,
-            fg_color=self.color_primary,
-            hover_color=self.color_primary_hover,
-            height=44,
-            width=110,
-            corner_radius=8,
-            command=self.browse_att
-        )
-        btn_browse_att.grid(row=0, column=1)
-
-        # CARD 3: โหมดการบันทึกไฟล์ (Save Mode) - Floating White Card
-        self.card_save = ctk.CTkFrame(
-            left_scroll,
-            corner_radius=12,
-            fg_color=self.color_card_bg,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.card_save.pack(fill="x", padx=12, pady=(0, 10))
-
-        lbl_save_title = ctk.CTkLabel(
-            self.card_save,
-            text="⚙️ โหมดการบันทึกไฟล์ (Save Mode)",
-            font=self.font_btn,
-            text_color=self.color_text_primary
-        )
-        lbl_save_title.pack(anchor="w", padx=12, pady=(8, 4))
-
-        self.save_mode_var = tk.StringVar(value="new_file")
-
-        save_opt_box = ctk.CTkFrame(self.card_save, fg_color="transparent")
-        save_opt_box.pack(fill="x", padx=12, pady=(0, 8))
-
-        r1 = ctk.CTkRadioButton(
-            save_opt_box,
-            text="สร้างไฟล์ใหม่ (_updated_วันที่ - แนะนำ)",
-            variable=self.save_mode_var,
-            value="new_file",
-            font=self.font_body,
-            radiobutton_width=22,
-            radiobutton_height=22,
-            fg_color=self.color_primary,
-            text_color=self.color_text_primary,
-            command=self.save_current_settings
-        )
-        r1.pack(anchor="w", pady=4)
-
-        r2 = ctk.CTkRadioButton(
-            save_opt_box,
-            text="บันทึกทับไฟล์เดิม (สำรอง _backup อัตโนมัติ)",
-            variable=self.save_mode_var,
-            value="overwrite",
-            font=self.font_body,
-            radiobutton_width=22,
-            radiobutton_height=22,
-            fg_color=self.color_primary,
-            text_color=self.color_text_primary,
-            command=self.save_current_settings
-        )
-        r2.pack(anchor="w", pady=4)
-
-        # CARD 4: การกำหนดตำแหน่งคอลัมน์ (Collapsible Column Configuration)
+        # CARD 5: การกำหนดตำแหน่งคอลัมน์ (Collapsible Column Configuration Bento Card)
         self.card_cols = ctk.CTkFrame(
-            left_scroll,
+            self.left_scroll,
             corner_radius=12,
             fg_color=self.color_card_bg,
             border_width=1,
@@ -7051,17 +6863,18 @@ class ModernCustomTkinterApp:
         btn_save_repo.pack(side="left", padx=(0, 6), pady=4)
 
         # =============================================================
-        # 2B. แผงฝั่งขวา: WORKSPACE & ACTION STAGE (พื้นที่ทำงานหลัก สไตล์ macOS Settings)
+        # 2B. แผงฝั่งขวา: BENTO WORKSPACE & ACTION STAGE (ไร้ Developer Console)
         # =============================================================
-        right_stage = ctk.CTkFrame(split_container, fg_color=self.color_canvas, corner_radius=0)
+        right_stage = ctk.CTkFrame(self.split_container, fg_color=self.color_canvas, corner_radius=0)
         right_stage.grid(row=0, column=1, sticky="nsew", padx=16, pady=12)
         right_stage.grid_columnconfigure(0, weight=1)
         right_stage.grid_rowconfigure(0, weight=0) # Stepper
-        right_stage.grid_rowconfigure(1, weight=1) # Graphite Activity Terminal
-        right_stage.grid_rowconfigure(2, weight=0) # Action Center Bar
+        right_stage.grid_rowconfigure(1, weight=0) # Save Mode Card
+        right_stage.grid_rowconfigure(2, weight=1) # Pre-Check Center Card
+        right_stage.grid_rowconfigure(3, weight=0) # Action Center Bar
 
         # -------------------------------------------------------------
-        # STEPPER CARD (Minimal Segmented Glass Stepper)
+        # STEPPER CARD (Minimal Segmented Stepper)
         # -------------------------------------------------------------
         self.stepper_frame = ctk.CTkFrame(
             right_stage,
@@ -7114,7 +6927,7 @@ class ModernCustomTkinterApp:
 
         steps_def = [
             (1, "1. แฟ้มหลัก", "STAFF TIME"),
-            (2, "2. นำเข้าข้อมูล", "วันลา/ใบแจ้ง"),
+            (2, "2. ข้อมูลนำเข้า", "วันลา/ใบแจ้ง"),
             (3, "3. คอลัมน์", "A, B, E, G..."),
             (4, "4. โหมดบันทึก", "สร้างใหม่"),
             (5, "5. Pre-Check", "พรีวิวตรวจ"),
@@ -7144,182 +6957,267 @@ class ModernCustomTkinterApp:
             self.step_sublabels[num] = lbl_sub
 
         # -------------------------------------------------------------
-        # DEVELOPER ACTIVITY TERMINAL (Microsoft Fluent Adaptive Console)
+        # SAVE MODE BENTO CARD (ตัวเลือกการบันทึก + Path Preview)
         # -------------------------------------------------------------
-        self.card_log = ctk.CTkFrame(
-            right_stage,
-            corner_radius=14,
-            fg_color=self.color_console_bg,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.card_log.grid(row=1, column=0, sticky="nsew", pady=(0, 10))
-        self.card_log.grid_columnconfigure(0, weight=1)
-        self.card_log.grid_rowconfigure(1, weight=1)
-
-        log_top_frame = ctk.CTkFrame(self.card_log, fg_color="transparent")
-        log_top_frame.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 6))
-        log_top_frame.grid_columnconfigure(0, weight=1)
-
-        # Activity Log Icon & Title (HR & Senior Friendly)
-        traffic_box = ctk.CTkFrame(log_top_frame, fg_color="transparent")
-        traffic_box.grid(row=0, column=0, sticky="w")
-        
-        lbl_dots = ctk.CTkLabel(traffic_box, text="📋", font=ctk.CTkFont(size=14))
-        lbl_dots.pack(side="left", padx=(0, 6))
-
-        lbl_log_title = ctk.CTkLabel(
-            traffic_box,
-            text="บันทึกการทำงานของระบบ (Activity Log)",
-            font=self.font_btn,
-            text_color=self.color_console_text
-        )
-        lbl_log_title.pack(side="left")
-
-        log_actions_box = ctk.CTkFrame(log_top_frame, fg_color="transparent")
-        log_actions_box.grid(row=0, column=1, sticky="e")
-        log_actions_box.grid(row=0, column=2, sticky="e")
-
-        btn_copy_log = ctk.CTkButton(
-            log_actions_box,
-            text="📋 คัดลอก",
-            font=self.font_sm,
-            fg_color=("#333A48", "#222731"),
-            hover_color=("#40495A", "#2D3542"),
-            text_color="#E5E7EB",
-            height=30,
-            width=75,
-            corner_radius=6,
-            command=self.copy_log_to_clipboard
-        )
-        btn_copy_log.pack(side="left", padx=(0, 4))
-
-        btn_clear_log = ctk.CTkButton(
-            log_actions_box,
-            text="🧹 ล้าง",
-            font=self.font_sm,
-            fg_color=("#333A48", "#222731"),
-            hover_color=("#40495A", "#2D3542"),
-            text_color="#E5E7EB",
-            height=30,
-            width=60,
-            corner_radius=6,
-            command=self.clear_log
-        )
-        btn_clear_log.pack(side="left", padx=(0, 4))
-
-        self.btn_open_report = ctk.CTkButton(
-            log_actions_box,
-            text="📄 รายงานตรวจสอบ",
-            font=self.font_sm,
-            fg_color=self.color_emerald,
-            hover_color=self.color_emerald_hover,
-            text_color="#FFFFFF",
-            height=30,
-            corner_radius=6,
-            state="disabled",
-            command=self.open_audit_report
-        )
-        self.btn_open_report.pack(side="left", padx=(0, 4))
-
-        self.btn_open_folder = ctk.CTkButton(
-            log_actions_box,
-            text="📁 โฟลเดอร์",
-            font=self.font_sm,
-            fg_color=self.color_primary,
-            hover_color=self.color_primary_hover,
-            text_color="#FFFFFF",
-            height=30,
-            corner_radius=6,
-            state="disabled",
-            command=self.open_result_folder
-        )
-        self.btn_open_folder.pack(side="left")
-
-        add_tooltip(btn_copy_log, "คัดลอกข้อความ Log ทั้งหมดลงใน Clipboard")
-        add_tooltip(btn_clear_log, "ล้างข้อความใน Terminal")
-        add_tooltip(self.btn_open_report, "เปิดไฟล์รายงานตรวจสอบ (Audit Report) สรุปรายการทั้งหมดที่อัปเดต")
-        add_tooltip(self.btn_open_folder, "เปิดโฟลเดอร์ที่เก็บไฟล์ผลลัพธ์ใน File Explorer")
-
-        self.txt_log = ctk.CTkTextbox(
-            self.card_log,
-            corner_radius=10,
-            font=self.font_log_normal,
-            fg_color=self.color_console_bg,
-            text_color=self.color_console_text,
-            border_width=0
-        )
-        self.txt_log.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
-
-        try:
-            tb = self.txt_log._textbox
-            tb.tag_configure("tag_success", foreground="#30A46C", font=self.font_log_bold)
-            tb.tag_configure("tag_skip", foreground="#D99A24", font=self.font_log_bold)
-            tb.tag_configure("tag_warn", foreground="#E5484D", font=self.font_log_bold)
-            tb.tag_configure("tag_info", foreground="#007AFF", font=self.font_log_bold)
-            tb.tag_configure("tag_normal", foreground="#E5E5EA", font=self.font_log_normal)
-        except Exception:
-            pass
-
-        # -------------------------------------------------------------
-        # ACTION CENTER BAR (ปุ่มแอคชันสไตล์ Apple: Refined Blue & Soft Emerald)
-        # -------------------------------------------------------------
-        action_bar = ctk.CTkFrame(
+        self.card_save_mode = ctk.CTkFrame(
             right_stage,
             corner_radius=12,
             fg_color=self.color_card_bg,
             border_width=1,
             border_color=self.color_border
         )
-        action_bar.grid(row=2, column=0, sticky="ew")
-        action_bar.grid_columnconfigure(0, weight=1)
+        self.card_save_mode.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        self.card_save_mode.grid_columnconfigure(0, weight=1)
 
-        act_left = ctk.CTkFrame(action_bar, fg_color="transparent")
-        act_left.grid(row=0, column=0, sticky="w", padx=16, pady=10)
+        sm_hdr = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
+        sm_hdr.pack(fill="x", padx=14, pady=(8, 2))
 
-        lbl_act_hint = ctk.CTkLabel(
-            act_left,
-            text="พร้อมเริ่มงาน • แนะนำให้กด Pre-Check ก่อนบันทึกจริง",
-            font=self.font_sm,
-            text_color=self.color_text_muted
+        lbl_sm_t = ctk.CTkLabel(
+            sm_hdr,
+            text="💾 โหมดการบันทึกผลลัพธ์ (Save Mode)",
+            font=self.font_btn,
+            text_color=self.color_text_primary
         )
-        lbl_act_hint.pack(anchor="w")
-        add_tooltip(lbl_act_hint, "พร้อมเริ่มการประมวลผล แนะนำให้กดตรวจสอบ Pre-Check Preview ก่อนบันทึกลงไฟล์จริงเพื่อความถูกต้อง 100%")
+        lbl_sm_t.pack(side="left")
 
-        act_right = ctk.CTkFrame(action_bar, fg_color="transparent")
-        act_right.grid(row=0, column=1, sticky="e", padx=12, pady=10)
+        self.save_mode_var = tk.StringVar(value="new_file")
+
+        sm_opt_box = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
+        sm_opt_box.pack(fill="x", padx=14, pady=(2, 4))
+
+        r_sm1 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกเป็นไฟล์ใหม่ (_updated_วันที่ - แนะนำและปลอดภัยสูงสุด)",
+            variable=self.save_mode_var,
+            value="new_file",
+            font=self.font_body,
+            radiobutton_width=20,
+            radiobutton_height=20,
+            fg_color=self.color_primary,
+            text_color=self.color_text_primary,
+            command=self.on_save_mode_selected
+        )
+        r_sm1.pack(anchor="w", pady=2)
+
+        r_sm2 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกทับไฟล์เดิม พร้อมสร้าง Backup (_backup อัตโนมัติ)",
+            variable=self.save_mode_var,
+            value="overwrite",
+            font=self.font_body,
+            radiobutton_width=20,
+            radiobutton_height=20,
+            fg_color=self.color_primary,
+            text_color=self.color_text_primary,
+            command=self.on_save_mode_selected
+        )
+        r_sm2.pack(anchor="w", pady=2)
+
+        r_sm3 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup - มีระบบ Safe Staging)",
+            variable=self.save_mode_var,
+            value="overwrite_no_backup",
+            font=self.font_body,
+            radiobutton_width=20,
+            radiobutton_height=20,
+            fg_color="#DC2626",
+            text_color=("#991B1B", "#FCA5A5"),
+            command=self.on_save_mode_selected
+        )
+        r_sm3.pack(anchor="w", pady=2)
+
+        # Destination Path Preview
+        dest_box = ctk.CTkFrame(
+            self.card_save_mode,
+            fg_color=self.color_subtle_surface,
+            corner_radius=8,
+            border_width=1,
+            border_color=self.color_border
+        )
+        dest_box.pack(fill="x", padx=14, pady=(4, 10))
+
+        self.lbl_save_dest_preview = ctk.CTkLabel(
+            dest_box,
+            text="ปลายทาง: รอเลือกไฟล์หลัก STAFF TIME...",
+            font=ctk.CTkFont(family=self.font_family, size=13),
+            text_color=self.color_text_muted,
+            justify="left",
+            anchor="w"
+        )
+        self.lbl_save_dest_preview.pack(fill="x", padx=10, pady=6)
+
+        # -------------------------------------------------------------
+        # PRE-CHECK CENTER BENTO CARD (ศูนย์ตรวจสอบความพร้อมแบบเรียลไทม์)
+        # -------------------------------------------------------------
+        self.card_precheck_center = ctk.CTkFrame(
+            right_stage,
+            corner_radius=12,
+            fg_color=self.color_card_bg,
+            border_width=1,
+            border_color=self.color_border
+        )
+        self.card_precheck_center.grid(row=2, column=0, sticky="nsew", pady=(0, 10))
+        self.card_precheck_center.grid_columnconfigure(0, weight=1)
+
+        pc_hdr = ctk.CTkFrame(self.card_precheck_center, fg_color="transparent")
+        pc_hdr.pack(fill="x", padx=14, pady=(10, 4))
+
+        lbl_pc_t = ctk.CTkLabel(
+            pc_hdr,
+            text="🛡️ ศูนย์ตรวจสอบความพร้อมก่อนประมวลผล (Pre-Check Center)",
+            font=self.font_btn,
+            text_color=self.color_text_primary
+        )
+        lbl_pc_t.pack(side="left")
+
+        chk_box = ctk.CTkFrame(self.card_precheck_center, fg_color="transparent")
+        chk_box.pack(fill="both", expand=True, padx=14, pady=(2, 8))
+
+        # Check item 1: แฟ้มหลัก STAFF TIME
+        self.row_pc_main = ctk.CTkFrame(chk_box, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.row_pc_main.pack(fill="x", pady=4)
+        self.lbl_precheck_main = ctk.CTkLabel(
+            self.row_pc_main,
+            text="○ รอระบุแฟ้มหลัก STAFF TIME (.xlsx, .xlsm)",
+            font=self.font_body,
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        self.lbl_precheck_main.pack(fill="x", padx=12, pady=10)
+
+        # Check item 2: ข้อมูลนำเข้า
+        self.row_pc_input = ctk.CTkFrame(chk_box, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.row_pc_input.pack(fill="x", pady=4)
+        self.lbl_precheck_input = ctk.CTkLabel(
+            self.row_pc_input,
+            text="○ รอเลือกข้อมูลนำเข้า (วันลาอนุมัติ หรือ ใบแจ้งเวลา)",
+            font=self.font_body,
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        self.lbl_precheck_input.pack(fill="x", padx=12, pady=10)
+
+        # Check item 3: ความพร้อมโดยรวม
+        self.row_pc_ready = ctk.CTkFrame(chk_box, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
+        self.row_pc_ready.pack(fill="x", pady=4)
+        self.lbl_precheck_ready = ctk.CTkLabel(
+            self.row_pc_ready,
+            text="⚪ รอความพร้อมของแหล่งข้อมูลนำเข้า",
+            font=self.font_body,
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        self.lbl_precheck_ready.pack(fill="x", padx=12, pady=10)
+
+        # -------------------------------------------------------------
+        # ACTION CENTER BAR (ศูนย์ปฏิบัติการหลัก + ปุ่มประวัติการทำงาน)
+        # -------------------------------------------------------------
+        self.card_actions = ctk.CTkFrame(
+            right_stage,
+            corner_radius=12,
+            fg_color=self.color_card_bg,
+            border_width=1,
+            border_color=self.color_border
+        )
+        self.card_actions.grid(row=3, column=0, sticky="ew")
+        self.card_actions.grid_columnconfigure(0, weight=1)
+
+        act_top = ctk.CTkFrame(self.card_actions, fg_color="transparent")
+        act_top.pack(fill="x", padx=14, pady=(8, 2))
+        act_top.grid_columnconfigure(0, weight=1)
+
+        self.lbl_act_hint = ctk.CTkLabel(
+            act_top,
+            text="📌 ระบบพร้อมทำงาน • แนะนำให้กด Pre-Check ก่อนบันทึกจริง",
+            font=self.font_sm,
+            text_color=self.color_text_muted,
+            anchor="w"
+        )
+        self.lbl_act_hint.grid(row=0, column=0, sticky="w")
+
+        # Utility Buttons
+        act_util = ctk.CTkFrame(act_top, fg_color="transparent")
+        act_util.grid(row=0, column=1, sticky="e")
+
+        self.btn_activity_history = ctk.CTkButton(
+            act_util,
+            text="📋 ประวัติการทำงาน",
+            font=self.font_sm,
+            fg_color=("#E2E8F0", "#2D3542"),
+            hover_color=("#CBD5E1", "#3B4758"),
+            text_color=self.color_text_primary,
+            height=34,
+            corner_radius=6,
+            command=self.open_activity_history
+        )
+        self.btn_activity_history.pack(side="left", padx=(0, 6))
+        add_tooltip(self.btn_activity_history, "เปิดหน้าต่างบันทึกประวัติการทำงานของระบบ (Activity History Log)")
+
+        self.btn_open_report = ctk.CTkButton(
+            act_util,
+            text="📄 รายงานตรวจสอบ",
+            font=self.font_sm,
+            fg_color=self.color_emerald,
+            hover_color=self.color_emerald_hover,
+            text_color="#FFFFFF",
+            height=34,
+            corner_radius=6,
+            state="disabled",
+            command=self.open_audit_report
+        )
+        self.btn_open_report.pack(side="left", padx=(0, 6))
+        add_tooltip(self.btn_open_report, "เปิดไฟล์รายงานตรวจสอบ (Audit Report) สรุปรายการทั้งหมดที่อัปเดต")
+
+        self.btn_open_folder = ctk.CTkButton(
+            act_util,
+            text="📁 โฟลเดอร์",
+            font=self.font_sm,
+            fg_color=self.color_primary,
+            hover_color=self.color_primary_hover,
+            text_color="#FFFFFF",
+            height=34,
+            corner_radius=6,
+            state="disabled",
+            command=self.open_result_folder
+        )
+        self.btn_open_folder.pack(side="left")
+        add_tooltip(self.btn_open_folder, "เปิดโฟลเดอร์ที่เก็บไฟล์ผลลัพธ์ใน File Explorer")
+
+        # Action Buttons Row
+        act_buttons = ctk.CTkFrame(self.card_actions, fg_color="transparent")
+        act_buttons.pack(fill="x", padx=14, pady=(6, 12))
+        act_buttons.grid_columnconfigure(0, weight=1)
+        act_buttons.grid_columnconfigure(1, weight=1)
 
         self.btn_preview = ctk.CTkButton(
-            act_right,
+            act_buttons,
             text="👁️ Pre-Check Preview",
             font=self.font_btn,
             fg_color="#F0F2F6",
             hover_color="#E2E8F0",
             text_color=self.color_primary,
-            border_width=1,
+            border_width=1.5,
             border_color=self.color_border,
-            height=52,
-            width=240,
+            height=50,
             corner_radius=10,
             command=self.open_preview
         )
-        self.btn_preview.pack(side="left", padx=(0, 10))
+        self.btn_preview.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        add_tooltip(self.btn_preview, "จำลองการประมวลผลเพื่อตรวจสอบรายการแก้ไขทุกจุดแบบละเอียดก่อนบันทึกลงไฟล์จริง")
 
         self.btn_process = ctk.CTkButton(
-            act_right,
+            act_buttons,
             text="▶ เริ่มประมวลผลทันที",
             font=self.font_cta,
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
             text_color="#FFFFFF",
-            height=52,
-            width=260,
-            corner_radius=12,
+            height=50,
+            corner_radius=10,
             command=self.start_processing_thread
         )
-        self.btn_process.pack(side="left")
-
-        add_tooltip(self.btn_preview, "จำลองการประมวลผลเพื่อตรวจสอบรายการแก้ไขทุกจุดแบบละเอียดก่อนบันทึกลงไฟล์จริง")
+        self.btn_process.grid(row=0, column=1, sticky="ew", padx=(8, 0))
         add_tooltip(self.btn_process, "เริ่มประมวลผล นำข้อมูลการลาและเวลาทำงานมาบันทึกลงไฟล์ STAFF TIME ทันที")
 
         # -------------------------------------------------------------
@@ -7354,75 +7252,211 @@ class ModernCustomTkinterApp:
     def copy_log_to_clipboard(self):
         """คัดลอกข้อความ Log ทั้งหมดลงใน Windows Clipboard"""
         try:
-            content = self.txt_log.get("1.0", "end").strip()
-            if content:
+            if self.log_entries:
+                content = "\n".join([f"[{ts}] [{lvl}] {msg}" for ts, lvl, msg in self.log_entries])
                 self.root.clipboard_clear()
                 self.root.clipboard_append(content)
-                self.show_toast("📋 คัดลอก Log ทั้งหมดลง Clipboard เรียบร้อยแล้ว", "success")
+                self.show_toast("📋 คัดลอกประวัติการทำงานทั้งหมดเรียบร้อยแล้ว", "success")
             else:
-                self.show_toast("ไม่มีข้อความใน Log ให้คัดลอก", "warning")
+                self.show_toast("ยังไม่มีบันทึกประวัติการทำงาน", "warning")
         except Exception as e:
             self.show_toast(f"ไม่สามารถคัดลอกได้: {e}", "error")
 
-    def _refresh_file_ui(self):
-        """อัปเดตการแสดงผล Smart File Chip และ Workflow Stepper ตามสถานะไฟล์จริง (คำนวณตัดทอนชื่อไฟล์ป้องกันปุ่มหาย)"""
-        scale = getattr(self, 'font_scale', 1.0)
-        max_fname_len = max(16, int(26 / scale))
+    def open_activity_history(self):
+        """เปิดหน้าต่างประวัติการทำงานของระบบ (Activity History Log Viewer)"""
+        if hasattr(self, 'activity_dialog') and self.activity_dialog and self.activity_dialog.winfo_exists():
+            self.activity_dialog.lift()
+            self.activity_dialog.focus_force()
+            return
+        self.activity_dialog = ActivityHistoryDialog(self.root, log_entries=self.log_entries, icon_path=self.icon_path)
 
+    def clear_main(self):
+        if hasattr(self, 'txt_main'):
+            self.txt_main.delete(0, 'end')
+        self.save_current_settings()
+        self._refresh_file_ui()
+        self.log("ล้างการเลือกแฟ้มหลัก STAFF TIME")
+
+    def clear_appr(self):
+        if hasattr(self, 'txt_appr'):
+            self.txt_appr.delete(0, 'end')
+        self.save_current_settings()
+        self._refresh_file_ui()
+        self.log("ล้างการเลือกไฟล์วันลาอนุมัติ")
+
+    def clear_att(self):
+        if hasattr(self, 'txt_att'):
+            self.txt_att.delete(0, 'end')
+        self.save_current_settings()
+        self._refresh_file_ui()
+        self.log("ล้างการเลือกไฟล์ใบแจ้งเวลาทำงาน")
+
+    def on_save_mode_selected(self):
+        sm = self.save_mode_var.get()
+        if sm == "overwrite_no_backup":
+            self.log("⚠️ ผู้ใช้เลือกโหมด: บันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup)")
+        elif sm == "overwrite":
+            self.log("💾 ผู้ใช้เลือกโหมด: บันทึกทับไฟล์เดิม พร้อมสร้าง Backup")
+        else:
+            self.log("📁 ผู้ใช้เลือกโหมด: บันทึกเป็นไฟล์ใหม่")
+        self.save_current_settings()
+        self.update_save_dest_preview()
+        self.update_precheck_center()
+        self.update_workflow_stepper()
+
+    def update_save_dest_preview(self):
+        if not hasattr(self, 'lbl_save_dest_preview'):
+            return
+        main_p = self.txt_main.get().strip() if hasattr(self, 'txt_main') else ""
+        sm = self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "new_file"
+
+        if not main_p:
+            self.lbl_save_dest_preview.configure(
+                text="ปลายทาง: รอเลือกไฟล์หลัก STAFF TIME...",
+                text_color=self.color_text_muted
+            )
+            return
+
+        base_name = os.path.basename(main_p)
+        name_only, ext_only = os.path.splitext(base_name)
+
+        if sm == "new_file":
+            self.lbl_save_dest_preview.configure(
+                text=f"📁 บันทึกไฟล์ใหม่: {name_only}_updated_วันที่เวลา{ext_only}\n(ไฟล์ต้นฉบับปลอดภัย ไม่ถูกแก้ไขใดๆ)",
+                text_color=("#16865C", "#34D399")
+            )
+        elif sm == "overwrite":
+            self.lbl_save_dest_preview.configure(
+                text=f"💾 บันทึกทับไฟล์เดิม: {base_name}\n(สร้างไฟล์สำรองอัตโนมัติ: {name_only}_backup_วันที่เวลา{ext_only})",
+                text_color=("#D97706", "#FBBF24")
+            )
+        elif sm == "overwrite_no_backup":
+            self.lbl_save_dest_preview.configure(
+                text=f"⚠️ บันทึกทับไฟล์เดิมโดยตรง: {base_name}\n(ไม่สร้าง Backup • ระบบ Safe Staging คุ้มครองความปลอดภัย)",
+                text_color=("#DC2626", "#F87171")
+            )
+
+    def update_precheck_center(self):
+        if not hasattr(self, 'lbl_precheck_main'):
+            return
+        main_p = self.txt_main.get().strip() if hasattr(self, 'txt_main') else ""
+        appr_p = self.txt_appr.get().strip() if hasattr(self, 'txt_appr') else ""
+        att_p = self.txt_att.get().strip() if hasattr(self, 'txt_att') else ""
+
+        has_main = bool(main_p and os.path.exists(main_p))
+        has_appr = bool(appr_p and os.path.exists(appr_p))
+        has_att = bool(att_p and os.path.exists(att_p))
+
+        # 1. Main File Status
+        if has_main:
+            m_name = os.path.basename(main_p)
+            try:
+                m_size = format_file_size(os.path.getsize(main_p))
+            except Exception:
+                m_size = ""
+            self.lbl_precheck_main.configure(
+                text=f"✓ แฟ้มหลักพร้อม: {m_name} ({m_size})",
+                text_color=("#16865C", "#34D399")
+            )
+        else:
+            self.lbl_precheck_main.configure(
+                text="○ รอระบุแฟ้มหลัก STAFF TIME (.xlsx, .xlsm)",
+                text_color=self.color_text_muted
+            )
+
+        # 2. Input Files Status
+        if has_appr and has_att:
+            self.lbl_precheck_input.configure(
+                text="✓ ข้อมูลนำเข้าครบถ้วน: วันลาอนุมัติ + ใบแจ้งเวลาทำงาน",
+                text_color=("#16865C", "#34D399")
+            )
+        elif has_appr:
+            self.lbl_precheck_input.configure(
+                text="✓ ข้อมูลนำเข้า: วันลาอนุมัติ (CNTIWEB) พร้อมใช้งาน",
+                text_color=("#16865C", "#34D399")
+            )
+        elif has_att:
+            self.lbl_precheck_input.configure(
+                text="✓ ข้อมูลนำเข้า: ใบแจ้งเวลาทำงาน พร้อมใช้งาน",
+                text_color=("#16865C", "#34D399")
+            )
+        else:
+            self.lbl_precheck_input.configure(
+                text="○ รอเลือกข้อมูลนำเข้า (วันลาอนุมัติ หรือ ใบแจ้งเวลา)",
+                text_color=self.color_text_muted
+            )
+
+        # 3. Overall Readiness
+        if has_main and (has_appr or has_att):
+            if getattr(self, 'precheck_done', False):
+                self.lbl_precheck_ready.configure(
+                    text="🟢 ผ่านการตรวจสอบ Pre-Check แล้ว • พร้อมประมวลผล",
+                    text_color=("#16865C", "#34D399")
+                )
+            else:
+                self.lbl_precheck_ready.configure(
+                    text="🔵 ข้อมูลพร้อมเริ่มประมวลผล (แนะนำกด Pre-Check Preview ก่อน)",
+                    text_color=("#2563EB", "#60A5FA")
+                )
+        else:
+            self.lbl_precheck_ready.configure(
+                text="⚪ รอความพร้อมของแหล่งข้อมูลนำเข้า",
+                text_color=self.color_text_muted
+            )
+
+    def on_window_resize(self, event):
+        """จัดการการปรับขยายหน้าต่างแบบ Responsive Adaptive Bento (Compact, Standard, Wide)"""
+        if event.widget != self.root:
+            return
+        w = event.width
+        mode = "standard"
+        if w < 1120:
+            mode = "compact"
+        elif w > 1460:
+            mode = "wide"
+
+        if mode != getattr(self, "current_layout_mode", None):
+            self.current_layout_mode = mode
+            self._apply_adaptive_layout(mode)
+
+    def _apply_adaptive_layout(self, mode):
+        if not hasattr(self, 'left_scroll'):
+            return
+        try:
+            if mode == "compact":
+                self.left_scroll.configure(width=420)
+            elif mode == "wide":
+                self.left_scroll.configure(width=530)
+            else:
+                self.left_scroll.configure(width=485)
+        except Exception:
+            pass
+
+    def _refresh_file_ui(self):
+        """อัปเดตการแสดงผล Smart File Cards, Pre-Check Center และ Workflow Stepper ตามสถานะไฟล์จริง"""
         # 1. STAFF TIME File
         main_p = self.txt_main.get().strip() if hasattr(self, 'txt_main') else ""
         if main_p and os.path.exists(main_p):
-            fname = os.path.basename(main_p)
-            try:
-                sz = format_file_size(os.path.getsize(main_p))
-            except Exception:
-                sz = ""
-            display_fname = format_display_filename(fname, max_fname_len)
-            self.lbl_chip_main_name.configure(text=display_fname)
-            self.lbl_chip_main_meta.configure(text=f"{sz} • 🟢 พร้อมประมวลผล")
-            add_tooltip(self.lbl_chip_main_name, f"แฟ้มหลัก STAFF TIME:\n{fname}\n\nที่อยู่ไฟล์:\n{main_p}")
-            self.chip_main.pack(fill="x", padx=12, pady=(4, 10))
-            self.c1_empty_row.pack_forget()
+            self.card_file_main.set_file(main_p, "พร้อมประมวลผล")
         else:
-            self.chip_main.pack_forget()
-            self.c1_empty_row.pack(fill="x", padx=12, pady=(4, 10))
+            self.card_file_main.clear_file()
 
         # 2. Approved Leave File
         appr_p = self.txt_appr.get().strip() if hasattr(self, 'txt_appr') else ""
         if appr_p and os.path.exists(appr_p):
-            fname = os.path.basename(appr_p)
-            try:
-                sz = format_file_size(os.path.getsize(appr_p))
-            except Exception:
-                sz = ""
-            display_fname = format_display_filename(fname, max_fname_len)
-            self.lbl_chip_appr_name.configure(text=display_fname)
-            self.lbl_chip_appr_meta.configure(text=f"{sz} • 🟢 พร้อมใช้งาน")
-            add_tooltip(self.lbl_chip_appr_name, f"ข้อมูลวันลาอนุมัติ (CNTIWEB):\n{fname}\n\nที่อยู่ไฟล์:\n{appr_p}")
-            self.chip_appr.pack(fill="x", padx=12, pady=(2, 6))
-            self.r_leave_empty.pack_forget()
+            self.card_file_appr.set_file(appr_p, "พร้อมใช้งาน")
         else:
-            self.chip_appr.pack_forget()
-            self.r_leave_empty.pack(fill="x", padx=12, pady=(2, 6))
+            self.card_file_appr.clear_file()
 
         # 3. Attendance File
         att_p = self.txt_att.get().strip() if hasattr(self, 'txt_att') else ""
         if att_p and os.path.exists(att_p):
-            fname = os.path.basename(att_p)
-            try:
-                sz = format_file_size(os.path.getsize(att_p))
-            except Exception:
-                sz = ""
-            display_fname = format_display_filename(fname, max_fname_len)
-            self.lbl_chip_att_name.configure(text=display_fname)
-            self.lbl_chip_att_meta.configure(text=f"{sz} • 🟢 พร้อมใช้งาน")
-            add_tooltip(self.lbl_chip_att_name, f"ใบแจ้งเวลาทำงาน / ลืมสแกน:\n{fname}\n\nที่อยู่ไฟล์:\n{att_p}")
-            self.chip_att.pack(fill="x", padx=12, pady=(2, 10))
-            self.r_att_empty.pack_forget()
+            self.card_file_att.set_file(att_p, "พร้อมใช้งาน")
         else:
-            self.chip_att.pack_forget()
-            self.r_att_empty.pack(fill="x", padx=12, pady=(2, 10))
+            self.card_file_att.clear_file()
 
+        self.update_save_dest_preview()
+        self.update_precheck_center()
         self.update_workflow_stepper()
 
     def update_workflow_stepper(self):
@@ -7455,7 +7489,12 @@ class ModernCustomTkinterApp:
 
             # Step 4
             sm = self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "new_file"
-            sm_lbl = "✓ ไฟล์ใหม่" if sm == "new_file" else "✓ บันทึกทับ"
+            if sm == "new_file":
+                sm_lbl = "✓ ไฟล์ใหม่"
+            elif sm == "overwrite":
+                sm_lbl = "✓ บันทึกทับ+Backup"
+            else:
+                sm_lbl = "⚠️ บันทึกทับโดยตรง"
             self._set_step_status(4, "completed", sm_lbl)
 
             # Step 5
@@ -7499,35 +7538,29 @@ class ModernCustomTkinterApp:
                 "sub_text": ("#2563EB", "#3B82F6")
             },
             "active": {
-                "card_fg": ("#FEFCE8", "#382C13"),
-                "border": ("#FEF08A", "#8D5E15"),
-                "title_text": ("#854D0E", "#FDE047"),
-                "sub_text": ("#A96808", "#FBBF24")
-            },
-            "error": {
-                "card_fg": ("#FEF2F2", "#3B1B1B"),
-                "border": ("#FECACA", "#991B1B"),
-                "title_text": ("#991B1B", "#FCA5A5"),
-                "sub_text": ("#C93636", "#F87171")
+                "card_fg": ("#FEF3C7", "#3B2807"),
+                "border": ("#FDE68A", "#D97706"),
+                "title_text": ("#92400E", "#FDE68A"),
+                "sub_text": ("#D97706", "#F59E0B")
             },
             "waiting": {
                 "card_fg": ("#F3F5F9", "#222731"),
                 "border": ("#E2E7EF", "#384252"),
-                "title_text": ("#1D2939", "#F1F5F9"),
-                "sub_text": ("#667085", "#94A3B8")
+                "title_text": self.color_text_primary,
+                "sub_text": self.color_text_secondary
+            },
+            "error": {
+                "card_fg": ("#FEF2F2", "#3B1111"),
+                "border": ("#FECACA", "#DC2626"),
+                "title_text": ("#991B1B", "#FCA5A5"),
+                "sub_text": ("#DC2626", "#F87171")
             }
         }
-        st = status_styles.get(status, status_styles["waiting"])
-        try:
-            card.configure(fg_color=st["card_fg"], border_color=st["border"])
-            lbl_t.configure(text_color=st["title_text"])
-            lbl_sub.configure(text=sub_text, text_color=st["sub_text"])
-        except Exception:
-            pass
 
-    # -------------------------------------------------------------
-    # ระบบการบันทึก & โหลดการตั้งค่า (Settings Persistence & Adaptive Theme)
-    # -------------------------------------------------------------
+        style = status_styles.get(status, status_styles["waiting"])
+        card.configure(fg_color=style["card_fg"], border_color=style["border"])
+        lbl_t.configure(text_color=style["title_text"])
+        lbl_sub.configure(text=sub_text, text_color=style["sub_text"])
 
     def load_saved_settings(self):
         settings = load_app_settings()
@@ -7559,17 +7592,17 @@ class ModernCustomTkinterApp:
             self.entry_start_row.delete(0, 'end'); self.entry_start_row.insert(0, str(col_cfg.get('start_row', '2')))
 
         sm = settings.get("save_mode", "new_file")
-        if sm in ["new_file", "overwrite"]:
+        if sm in ["new_file", "overwrite", "overwrite_no_backup"]:
             self.save_mode_var.set(sm)
 
-        # โหลดค่าสเกลตัวอักษรที่บันทึกไว้ (Senior-Friendly Scaler)
+        # โหลดค่าสเกลตัวอักษรที่บันทึกไว้
         scale_val = settings.get("font_scale", "100%")
         if scale_val in ["100%", "115%", "125%"]:
             self.font_scale_var.set(scale_val)
             mapping = {"100%": 1.0, "115%": 1.15, "125%": 1.25}
             self._apply_font_scale(mapping.get(scale_val, 1.0))
 
-        # โหลดค่าโหมดธีมที่บันทึกไว้ (Microsoft Fluent Adaptive Theme - ค่าเริ่มต้น: สว่าง)
+        # โหลดค่าโหมดธีมที่บันทึกไว้
         theme_val = settings.get("theme_mode", "light")
         if theme_val in ["system", "light", "dark"]:
             mapping_disp = {"system": "ระบบ", "light": "สว่าง", "dark": "มืด"}
@@ -8032,81 +8065,50 @@ class ModernCustomTkinterApp:
     def log(self, message):
         msg_str = str(message)
         # เติม Timestamp ในรูปแบบ [HH:MM:SS] หากยังไม่มี
-        if not re.match(r"^\[\d{2}:\d{2}:\d{2}\]", msg_str):
-            now_str = datetime.now().strftime("%H:%M:%S")
-            msg_str = f"[{now_str}] {msg_str}"
+        m = re.match(r"^\[(\d{2}:\d{2}:\d{2})\]\s*(.*)$", msg_str)
+        if m:
+            ts = m.group(1)
+            body = m.group(2)
+        else:
+            ts = datetime.now().strftime("%H:%M:%S")
+            body = msg_str
+            msg_str = f"[{ts}] {msg_str}"
 
-        tag = "tag_normal"
-        if any(w in msg_str for w in ["สำเร็จ", "อัปเดต", "พร้อมทำงาน", "สมบูรณ์"]):
-            tag = "tag_success"
-        elif any(w in msg_str for w in ["ข้าม", "ละเว้น"]):
-            tag = "tag_skip"
-        elif any(w in msg_str for w in ["ผิดพลาด", "เตือน", "ไม่พบ", "❌"]):
-            tag = "tag_warn"
-        elif any(w in msg_str for w in ["โหลด", "เลือกไฟล์", "บันทึก", "คำแนะนำ", "ลากและวาง", "ระบุไฟล์"]):
-            tag = "tag_info"
+        level = "INFO"
+        if any(w in msg_str for w in ["สำเร็จ", "อัปเดต", "พร้อมทำงาน", "สมบูรณ์", "100%", "✅"]):
+            level = "SUCCESS"
+        elif any(w in msg_str for w in ["ข้าม", "ละเว้น", "เตือน", "⚠️"]):
+            level = "WARNING"
+        elif any(w in msg_str for w in ["ผิดพลาด", "ล้มเหลว", "ไม่พบ", "❌", "Error", "Exception"]):
+            level = "ERROR"
 
         if not hasattr(self, 'log_entries'):
             self.log_entries = []
-        self.log_entries.append((msg_str, tag))
+        self.log_entries.append((ts, level, body))
 
-        cur_filter = getattr(self, 'current_log_filter', 'all')
-        should_display = True
-        if cur_filter == "success" and tag != "tag_success":
-            should_display = False
-        elif cur_filter == "warn" and tag not in ["tag_warn", "tag_skip"]:
-            should_display = False
-        elif cur_filter == "info" and tag != "tag_info":
-            should_display = False
-
-        if should_display:
+        # ส่งต่อข้อความสดไปยัง ActivityHistoryDialog หากเปิดอยู่
+        if hasattr(self, 'activity_dialog') and self.activity_dialog and self.activity_dialog.winfo_exists():
             try:
-                tb = self.txt_log._textbox
-                tb.insert("end", msg_str + "\n", tag)
-                tb.see("end")
+                self.activity_dialog.append_log_item(ts, level, body)
             except Exception:
-                self.txt_log.insert("end", msg_str + "\n")
-                self.txt_log.see("end")
+                pass
 
-    def on_log_filter_changed(self, filter_name):
-        mapping = {
-            "ทั้งหมด": "all",
-            "✓ สำเร็จ": "success",
-            "ℹ️ ข้อมูล": "info",
-            "⚠️ เตือน/ผิดพลาด": "warn"
-        }
-        self.current_log_filter = mapping.get(filter_name, "all")
-        self._render_filtered_logs()
-
-    def _render_filtered_logs(self):
-        try:
-            self.txt_log.delete("1.0", "end")
-            tb = self.txt_log._textbox
-            cur = getattr(self, 'current_log_filter', 'all')
-            count = 0
-            for msg_str, tag in getattr(self, 'log_entries', []):
-                show = True
-                if cur == "success" and tag != "tag_success":
-                    show = False
-                elif cur == "warn" and tag not in ["tag_warn", "tag_skip"]:
-                    show = False
-                elif cur == "info" and tag != "tag_info":
-                    show = False
-
-                if show:
-                    tb.insert("end", msg_str + "\n", tag)
-                    count += 1
-            if count == 0 and cur != "all":
-                tb.insert("end", f"○ ไม่พบข้อความในหมวดหมู่นี้ ({cur})\n", "tag_normal")
-            tb.see("end")
-        except Exception:
-            pass
+        # แสดงข้อความสั้นๆ บน Ticker / Hint ใน Action Center
+        if hasattr(self, 'lbl_act_hint') and self.lbl_act_hint:
+            try:
+                clean_hint = re.sub(r"^[\s\-=*•]+", "", body).strip()
+                if len(clean_hint) > 65:
+                    clean_hint = clean_hint[:65] + "..."
+                if clean_hint:
+                    self.lbl_act_hint.configure(text=f"📌 {clean_hint}")
+            except Exception:
+                pass
 
     def clear_log(self):
         self.log_entries = []
-        self.txt_log.delete("1.0", "end")
+        if hasattr(self, 'activity_dialog') and self.activity_dialog and self.activity_dialog.winfo_exists():
+            self.activity_dialog.clear_logs()
         self.log("🧹 ล้างบันทึกการทำงานเรียบร้อย — ระบบพร้อมทำงานรอบใหม่")
-        self.log("📞 ติดต่อสอบถาม / แจ้งปัญหาการใช้งาน: 063-960-4230 (คุณวีรวัช)")
 
     def browse_main(self):
         filename = filedialog.askopenfilename(
@@ -8180,10 +8182,23 @@ class ModernCustomTkinterApp:
             messagebox.showwarning("แจ้งเตือน", "กรุณาเลือกอย่างน้อย 1 ไฟล์ (การลาที่ได้รับการอนุมัติ หรือ ใบแจ้งการมาทำงาน)")
             return
 
+        save_mode = self.save_mode_var.get()
+        if save_mode == "overwrite_no_backup":
+            dialog = OverwriteConfirmationDialog(
+                parent=self.root,
+                target_filepath=main_file,
+                on_confirm=lambda: self._do_start_processing_thread(main_file, appr_file, att_file, save_mode, col_cfg),
+                icon_path=self.icon_path
+            )
+            return
+
+        self._do_start_processing_thread(main_file, appr_file, att_file, save_mode, col_cfg)
+
+    def _do_start_processing_thread(self, main_file, appr_file, att_file, save_mode, col_cfg):
         self.is_processing = True
         self.processing_done = False
         self.btn_process.configure(
-            text="⏳  กำลังประมวลผลข้อมูลลงไฟล์ STAFF TIME... (ห้ามปิดโปรแกรม)",
+            text="⏳ กำลังประมวลผลข้อมูล... (ห้ามปิดโปรแกรม)",
             fg_color="#334155",
             state="disabled"
         )
@@ -8191,12 +8206,14 @@ class ModernCustomTkinterApp:
         self.progress_bar.set(0.0)
         self.lbl_progress_status.configure(text="⏳ กำลังเตรียมการประมวลผลข้อมูล... (0%)", text_color=self.color_primary)
         self.update_workflow_stepper()
-        self.btn_open_folder.configure(state="disabled")
-        self.btn_open_report.configure(state="disabled")
+        if hasattr(self, 'btn_open_folder'):
+            self.btn_open_folder.configure(state="disabled")
+        if hasattr(self, 'btn_open_report'):
+            self.btn_open_report.configure(state="disabled")
 
         t = threading.Thread(
             target=self._run_processing, 
-            args=(main_file, appr_file or None, att_file or None, self.save_mode_var.get(), col_cfg),
+            args=(main_file, appr_file or None, att_file or None, save_mode, col_cfg),
             daemon=True
         )
         t.start()
@@ -8275,7 +8292,33 @@ class ModernCustomTkinterApp:
 
 def main():
     root = ctk.CTk()
+
+    splash_path = get_resource_path(os.path.join("assets", "splash_game_art.jpg"))
+    has_splash = os.path.exists(splash_path)
+
+    if has_splash:
+        try:
+            root.attributes("-alpha", 0.0)
+        except Exception:
+            pass
+
     app = ModernCustomTkinterApp(root)
+
+    if has_splash:
+        def show_main():
+            try:
+                root.attributes("-alpha", 1.0)
+                root.lift()
+                root.focus_force()
+            except Exception:
+                pass
+        GameSplashScreen(root, splash_path, on_finish=show_main)
+    else:
+        try:
+            root.attributes("-alpha", 1.0)
+        except Exception:
+            pass
+
     root.mainloop()
 
 

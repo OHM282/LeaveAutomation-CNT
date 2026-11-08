@@ -2,9 +2,9 @@
 from PyInstaller.utils.hooks import collect_all
 import glob, os
 
-datas = [('clock.ico', '.'), ('cnt_logo.png', '.'), ('assets/fonts/*', 'assets/fonts')]
+datas = [('clock.ico', '.'), ('cnt_logo.png', '.'), ('assets/*', 'assets'), ('assets/fonts/*', 'assets/fonts')]
 binaries = []
-hiddenimports = ['windnd', 'requests', 'urllib3', 'cntiweb_sync', 'cntiweb_dialog', 'xlrd']
+hiddenimports = ['windnd', 'requests', 'urllib3', 'cntiweb_sync', 'cntiweb_dialog', 'xlrd', 'fluent_ui']
 tmp_ret = collect_all('customtkinter')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
