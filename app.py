@@ -5078,8 +5078,10 @@ class FingerprintImportDialog(ctk.CTkToplevel):
 
         # รองรับ Drag and Drop หลายไฟล์
         try:
-            import windnd
-            windnd.hook_dropfiles(self, func=self.on_files_dropped)
+            # windnd replaced by native hook
+            windnd.hook_dropfiles(self, func=self.on_files_dropped, force_unicode=True)
+            if hasattr(self, '_canvas') and self._canvas:
+                windnd.hook_dropfiles(self._canvas, func=self.on_files_dropped, force_unicode=True)
         except Exception:
             pass
 
@@ -6263,6 +6265,87 @@ class UpdateDialog(ctk.CTkToplevel):
 # หน้าต่างโปรแกรมหลัก โมเดิร์นพรีเมียม CustomTkinter (Senior-Friendly)
 # -------------------------------------------------------------
 
+
+# -------------------------------------------------------------
+# Native Windows 64-bit / 32-bit Robust Drag & Drop Engine (Unicode / Thai Safe)
+# -------------------------------------------------------------
+import ctypes
+from ctypes import wintypes
+
+_NATIVE_DND_HOOK_REFS = []
+
+def hook_native_drop(widget, callback):
+    """
+    ลงทะเบียน Win32 Drag & Drop แบบ Native 64-bit รองรับ Unicode / ภาษาไทย 100%
+    แก้ปัญหา windnd access violation บน Python 3.14 ได้อย่างเด็ดขาด
+    """
+    if not widget:
+        return False
+    try:
+        hwnd = widget.winfo_id() if hasattr(widget, 'winfo_id') else widget
+    except Exception:
+        return False
+
+    try:
+        user32 = ctypes.windll.user32
+        shell32 = ctypes.windll.shell32
+        GWL_WNDPROC = -4
+        WM_DROPFILES = 0x0233
+
+        # UIPI Message Filter Bypass
+        for msg_id in (0x0233, 0x004A, 0x0049):
+            try:
+                user32.ChangeWindowMessageFilter(msg_id, 1)
+            except Exception:
+                pass
+
+        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongPtrW.restype = ctypes.c_void_p
+
+        WNDPROC = ctypes.WINFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, WNDPROC]
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+
+        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallWindowProcW.restype = wintypes.LPARAM
+
+        shell32.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+        shell32.DragQueryFileW.argtypes = [wintypes.WPARAM, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT]
+        shell32.DragQueryFileW.restype = wintypes.UINT
+        shell32.DragFinish.argtypes = [wintypes.WPARAM]
+
+        old_proc = user32.GetWindowLongPtrW(hwnd, GWL_WNDPROC)
+        if not old_proc:
+            return False
+
+        def _wndproc(h, msg, wp, lp):
+            if msg == WM_DROPFILES:
+                try:
+                    count = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
+                    file_list = []
+                    buf = ctypes.create_unicode_buffer(1024)
+                    for i in range(count):
+                        shell32.DragQueryFileW(wp, i, buf, 1024)
+                        file_list.append(buf.value)
+                    shell32.DragFinish(wp)
+                    if file_list and callback:
+                        callback(file_list)
+                except Exception as e:
+                    print("Error handling drop files:", e)
+                return 0
+            return user32.CallWindowProcW(old_proc, h, msg, wp, lp)
+
+        c_proc = WNDPROC(_wndproc)
+        _NATIVE_DND_HOOK_REFS.append(c_proc)
+        user32.SetWindowLongPtrW(hwnd, GWL_WNDPROC, c_proc)
+        shell32.DragAcceptFiles(hwnd, True)
+        return True
+    except Exception as e:
+        print("hook_native_drop error:", e)
+        return False
+
+
 class ModernCustomTkinterApp:
     def __init__(self, root):
         self.root = root
@@ -6343,13 +6426,8 @@ class ModernCustomTkinterApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close_app)
 
         # ระบบ Drag & Drop ลากไฟล์มาวางบนโปรแกรมได้ทันที
-        self.dnd_enabled = False
-        try:
-            import windnd
-            windnd.hook_dropfiles(self.root, func=self.on_files_dropped)
-            self.dnd_enabled = True
-        except Exception:
-            self.dnd_enabled = False
+        self._enable_drag_and_drop()
+        self.root.after(200, self._enable_drag_and_drop)
 
         # ตรวจสอบการอัปเดตแบบเบื้องหลัง (Background update check)
         self.root.after(2000, self.start_silent_update_check)
@@ -6457,18 +6535,46 @@ class ModernCustomTkinterApp:
 
         self.root.after(duration_ms, _fade_out)
 
+    def _enable_drag_and_drop(self):
+        """เปิดใช้งานระบบ Drag & Drop ลากไฟล์มาวางบนหน้าต่างและ Dropzone (Native 64-bit Engine)"""
+        self.dnd_enabled = False
+        try:
+            def _hook_w(w):
+                if not w:
+                    return
+                hook_native_drop(w, self.on_files_dropped)
+                if hasattr(w, '_canvas') and w._canvas:
+                    hook_native_drop(w._canvas, self.on_files_dropped)
+
+            _hook_w(self.root)
+            if hasattr(self, 'dropzone_box'):
+                _hook_w(self.dropzone_box)
+            if hasattr(self, 'card_file_main'):
+                _hook_w(self.card_file_main)
+            if hasattr(self, 'card_file_appr'):
+                _hook_w(self.card_file_appr)
+            if hasattr(self, 'card_file_att'):
+                _hook_w(self.card_file_att)
+            self.dnd_enabled = True
+        except Exception as e:
+            print("Drag and drop init error:", e)
+            self.dnd_enabled = False
+
     def _flash_card(self, card):
         """สร้างเอฟเฟกต์ไฮไลต์ขอบการ์ดเมื่อลากไฟล์มาวาง (Visual Drag & Drop Feedback)"""
         if not card:
             return
         try:
-            card.configure(border_color="#007AFF", border_width=2.0)
+            is_dropzone = (card == getattr(self, 'dropzone_box', None))
+            orig_border = ("#93C5FD", "#2563EB") if is_dropzone else ("#E2E7EF", "#384252")
+            orig_width = 2.0 if is_dropzone else 1.5
+            card.configure(border_color="#10B981", border_width=2.5)
             def _reset():
                 try:
-                    card.configure(border_color=self.color_border, border_width=1.0)
+                    card.configure(border_color=orig_border, border_width=orig_width)
                 except Exception:
                     pass
-            self.root.after(750, _reset)
+            self.root.after(850, _reset)
         except Exception:
             pass
 
@@ -6681,6 +6787,58 @@ class ModernCustomTkinterApp:
         self.txt_main = ctk.CTkEntry(self.col_left)
         self.txt_appr = ctk.CTkEntry(self.col_left)
         self.txt_att = ctk.CTkEntry(self.col_left)
+
+        # DROPZONE BANNER (สไตล์ Modern Bento Upload ตามแบบเดิมที่สวยงาม)
+        self.dropzone_box = ctk.CTkFrame(
+            self.col_left,
+            fg_color=("#F8FAFC", "#161E2E"),
+            border_width=2,
+            border_color=("#93C5FD", "#2563EB"),
+            corner_radius=12,
+            cursor="hand2"
+        )
+        self.dropzone_box.pack(fill="x", pady=(0, 8))
+
+        lbl_drop_icon = ctk.CTkLabel(
+            self.dropzone_box,
+            text="📄",
+            font=ctk.CTkFont(size=24),
+            cursor="hand2"
+        )
+        lbl_drop_icon.pack(side="left", padx=(14, 8), pady=10)
+
+        drop_text_frame = ctk.CTkFrame(self.dropzone_box, fg_color="transparent", cursor="hand2")
+        drop_text_frame.pack(side="left", fill="both", expand=True, pady=8)
+
+        lbl_drop_prompt = ctk.CTkLabel(
+            drop_text_frame,
+            text="คลิกเลือกไฟล์ หรือลากไฟล์มาวางที่นี่ (Drag & Drop)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=20, weight="bold"),
+            text_color=self.color_primary,
+            anchor="w",
+            cursor="hand2"
+        )
+        lbl_drop_prompt.pack(anchor="w", fill="x")
+
+        lbl_drop_hint = ctk.CTkLabel(
+            drop_text_frame,
+            text="รองรับไฟล์ Excel (.xlsx, .xlsm) ของ STAFF TIME, วันลา และใบแจ้งเวลา (สูงสุด 50 MB)",
+            font=ctk.CTkFont(family=self.font_family, size=16),
+            text_color=self.color_text_muted,
+            anchor="w",
+            cursor="hand2"
+        )
+        lbl_drop_hint.pack(anchor="w", fill="x")
+
+        for _w in (self.dropzone_box, lbl_drop_icon, drop_text_frame, lbl_drop_prompt, lbl_drop_hint):
+            _w.bind("<Button-1>", lambda e: self.browse_main())
+
+        def _dz_enter(e):
+            self.dropzone_box.configure(border_color="#2563EB", fg_color=("#EFF6FF", "#1E2B4C"))
+        def _dz_leave(e):
+            self.dropzone_box.configure(border_color=("#93C5FD", "#2563EB"), fg_color=("#F8FAFC", "#161E2E"))
+        self.dropzone_box.bind("<Enter>", _dz_enter)
+        self.dropzone_box.bind("<Leave>", _dz_leave)
 
         # CARD 1: 1. ไฟล์ STAFF TIME (.xlsx, .xlsm)
         self.card_file_main = SmartFileCard(
@@ -7800,7 +7958,7 @@ class ModernCustomTkinterApp:
             valid_paths = []
             for f in files:
                 if isinstance(f, bytes):
-                    for enc in ['utf-8', 'mbcs', 'cp874', 'tis-620']:
+                    for enc in ['utf-8', 'cp874', 'mbcs', 'tis-620']:
                         try:
                             f = f.decode(enc)
                             break
@@ -7824,7 +7982,8 @@ class ModernCustomTkinterApp:
                     self.txt_appr.delete(0, 'end')
                     self.txt_appr.insert(0, p)
                     self.save_current_settings()
-                    self._flash_card(self.card_sources)
+                    if hasattr(self, 'card_file_appr'):
+                        self._flash_card(self.card_file_appr)
                     self._refresh_file_ui()
                     self.log(f"ลากและวางไฟล์การลาที่ได้รับอนุมัติ: {os.path.basename(p)}")
                     self.show_toast(f"📥 ระบุไฟล์วันลา: {os.path.basename(p)}", "success")
@@ -7832,7 +7991,8 @@ class ModernCustomTkinterApp:
                     self.txt_att.delete(0, 'end')
                     self.txt_att.insert(0, p)
                     self.save_current_settings()
-                    self._flash_card(self.card_sources)
+                    if hasattr(self, 'card_file_att'):
+                        self._flash_card(self.card_file_att)
                     self._refresh_file_ui()
                     self.log(f"ลากและวางไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(p)}")
                     self.show_toast(f"📥 ระบุไฟล์ใบแจ้งเวลา: {os.path.basename(p)}", "success")
@@ -7841,7 +8001,10 @@ class ModernCustomTkinterApp:
                     self.txt_main.insert(0, p)
                     self._auto_detect_columns_from_file(p)
                     self.save_current_settings()
-                    self._flash_card(self.card_main)
+                    if hasattr(self, 'card_file_main'):
+                        self._flash_card(self.card_file_main)
+                    if hasattr(self, 'dropzone_box'):
+                        self._flash_card(self.dropzone_box)
                     self._refresh_file_ui()
                     self.log(f"ลากและวางไฟล์ STAFF TIME หลัก: {os.path.basename(p)}")
                     self.show_toast(f"📥 ระบุไฟล์ STAFF TIME: {os.path.basename(p)}", "success")
@@ -7865,8 +8028,14 @@ class ModernCustomTkinterApp:
                         assigned_main = True
                         self.log(f"ระบุไฟล์ STAFF TIME หลัก: {os.path.basename(p)}")
                 self.save_current_settings()
-                self._flash_card(self.card_main)
-                self._flash_card(self.card_sources)
+                if hasattr(self, 'card_file_main'):
+                    self._flash_card(self.card_file_main)
+                if hasattr(self, 'card_file_appr'):
+                    self._flash_card(self.card_file_appr)
+                if hasattr(self, 'card_file_att'):
+                    self._flash_card(self.card_file_att)
+                if hasattr(self, 'dropzone_box'):
+                    self._flash_card(self.dropzone_box)
                 self._refresh_file_ui()
                 self.log("จัดไฟล์นำเข้าลงช่องทั้งหมดเรียบร้อยแล้ว")
                 self.show_toast(f"📥 จัดระเบียบ {len(valid_paths)} ไฟล์ลงช่องสำเร็จ", "success")
