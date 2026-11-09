@@ -69,4 +69,5 @@ def create_clock_icon(output_path="clock.ico"):
     print(f"Saved {output_path} with sizes: {icon_sizes}")
 
 if __name__ == "__main__":
-    create_clock_icon("C:/Users/ohm_2/.gemini/antigravity/scratch/leave_automation/clock.ico")
+    out_ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clock.ico")
+    create_clock_icon(out_ico)

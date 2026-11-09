@@ -1,19 +1,19 @@
 {
-  "main_file": "",
-  "appr_file": "C:\\Users\\ohm_2\\.gemini\\antigravity\\scratch\\leave_automation\\leave_downloads\\CNTIWEB_Leave_2026_Dept1856.xlsx",
-  "att_file": "C:\\Users\\ohm_2\\.gemini\\antigravity\\scratch\\leave_automation\\leave_downloads\\CNTIWEB_Attendance_Dept1856_2026-11-01_2026-11-14.xlsx",
+  "main_file": "scratch\\TEST_STAFF_TIME.xlsm",
+  "appr_file": "",
+  "att_file": "",
   "save_mode": "new_file",
   "github_repo": "OHM282/LeaveAutomation-CNT",
   "col_config": {
     "emp_id_col": "A",
     "emp_name_col": "B",
     "scan_col": "E",
-    "leave_type_col": "G",
-    "checkin_col": "L",
-    "checkout_col": "M",
-    "leave_code_col": "Q",
+    "leave_type_col": "F",
+    "checkin_col": "K",
+    "checkout_col": "L",
+    "leave_code_col": "P",
     "start_row": "2"
   },
   "font_scale": "100%",
-  "theme_mode": "dark"
+  "theme_mode": "system"
 }

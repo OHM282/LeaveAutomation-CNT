@@ -15,9 +15,59 @@ from datetime import datetime
 import customtkinter as ctk
 from PIL import Image
 
-# ฟอนต์มาตรฐานที่ได้รับอนุมัติสำหรับองค์กร — ป้องกัน GDI Synthetic Bolding ทับซ้อนหรือทำลายสระภาษาไทย
-FONT_TAHOMA = "Tahoma"
-FONT_TAHOMA_BOLD = "Tahoma"
+def get_ui_font():
+    try:
+        import tkinter as tk
+        r = tk.Tk()
+        r.withdraw()
+        fams = set(r.tk.call("font", "families"))
+        r.destroy()
+    except Exception:
+        fams = set()
+    for c in [
+        "DB Airy Std Rounded Med",
+        "DB Airy Std Rounded",
+        "DB Airy Std Med",
+        "DB Airy Std",
+        "Prompt",
+        "SF Pro Display",
+        "IBM Plex Sans Thai",
+        "Leelawadee UI",
+        "Segoe UI",
+        "Tahoma"
+    ]:
+        if c in fams:
+            return c
+    return "Tahoma"
+
+def get_ui_font_bold():
+    try:
+        import tkinter as tk
+        r = tk.Tk()
+        r.withdraw()
+        fams = set(r.tk.call("font", "families"))
+        r.destroy()
+    except Exception:
+        fams = set()
+    for c in [
+        "DB Airy Std Rounded Bd",
+        "DB Airy Std Bd",
+        "DB Airy Caps Rounded Bd",
+        "Prompt",
+        "SF Pro Display",
+        "IBM Plex Sans Thai",
+        "Leelawadee UI",
+        "Segoe UI",
+        "Tahoma"
+    ]:
+        if c in fams:
+            return c
+    return get_ui_font()
+
+DEFAULT_UI_FONT = get_ui_font()
+DEFAULT_UI_FONT_BOLD = get_ui_font_bold()
+FONT_TAHOMA = DEFAULT_UI_FONT
+FONT_TAHOMA_BOLD = DEFAULT_UI_FONT_BOLD
 
 # -------------------------------------------------------------
 # 1. Fluent 2 Semantic Design Tokens
@@ -328,18 +378,16 @@ class ActivityHistoryDialog(ctk.CTkToplevel):
 
 class SmartFileCard(ctk.CTkFrame):
     """
-    การ์ดไฟล์อัจฉริยะ ออกแบบตาม Modern Upload Component:
-    - ตัวหนังสือใช้ฟอนต์ Tahoma แท้ (Senior-Friendly) อ่านง่าย ไม่ตกหล่น ไม่เป็นฟอนต์หวัด
-    - ขนาดตัวอักษรใหญ่ชัดเจน (หัวข้อขนาด 20pt ขึ้นไป เท่ากรอบมาตรฐานองค์กร)
+    การ์ดไฟล์อัจฉริยะ ออกแบบตาม Modern Upload Component (Microsoft Fluent 2):
+    - หัวข้อไฟล์ ชัดเจน ไม่ตกหล่น
     - ไอคอนไฟล์สีเด่น (XLSX, LEAVE, ATT)
-    - ชื่อไฟล์ขนาด 22pt พร้อมขนาดไฟล์และสถานะ
-    - หลอดความคืบหน้า (Progress Bar) สไตล์ Fluent
-    - ปุ่มเปลี่ยนไฟล์ และปุ่มลบไฟล์ขนาดใหญ่ กดง่าย
+    - ชื่อไฟล์ สถานะ และความคืบหน้า (Progress Bar)
+    - กล่องวิเคราะห์โครงสร้างไฟล์ Excel (STAFF TIME Smart Analysis)
     """
-    def __init__(self, parent, title_label, file_type_badge="XLSX", badge_color="#16865C", on_browse=None, on_remove=None):
+    def __init__(self, parent, title_label, file_type_badge="XLSX", badge_color="#2563EB", on_browse=None, on_remove=None):
         super().__init__(
             parent,
-            fg_color=("#FFFFFF", "#222731"),
+            fg_color=("#FFFFFF", "#1E2530"),
             corner_radius=12,
             border_width=1.5,
             border_color=("#E2E7EF", "#384252")
@@ -354,118 +402,141 @@ class SmartFileCard(ctk.CTkFrame):
         self.setup_ui()
 
     def setup_ui(self):
-        self.grid_columnconfigure(1, weight=1)
+        # 1. แถวบน: หัวข้อการ์ดด้านซ้าย + ปุ่มจัดการด้านขวา
+        self.head_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.head_frame.pack(fill="x", padx=14, pady=(10, 4))
 
-        # 1. Left Icon Badge (e.g. DOC / XLS style)
-        self.badge_frame = ctk.CTkFrame(
-            self,
-            fg_color=self.badge_color,
-            corner_radius=10,
-            width=62,
-            height=62
+        self.lbl_title = ctk.CTkLabel(
+            self.head_frame,
+            text=self.title_label,
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=25, weight="bold"),
+            text_color=("#0F172A", "#F8FAFC"),
+            anchor="w"
         )
-        self.badge_frame.grid(row=0, column=0, rowspan=2, padx=(16, 14), pady=14)
-        self.badge_frame.grid_propagate(False)
+        self.lbl_title.pack(side="left", fill="x", expand=True)
+
+        self.btn_box = ctk.CTkFrame(self.head_frame, fg_color="transparent")
+        self.btn_box.pack(side="right")
+
+        self.btn_action = ctk.CTkButton(
+            self.btn_box,
+            text="📂 เลือกไฟล์",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=23, weight="bold"),
+            fg_color=("#EFF6FF", "#1E293B"),
+            hover_color=("#DBEAFE", "#334155"),
+            text_color="#2563EB",
+            height=36,
+            width=100,
+            corner_radius=7,
+            command=self._on_action_click
+        )
+        self.btn_action.pack(side="left")
+
+        self.btn_remove = ctk.CTkButton(
+            self.btn_box,
+            text="✕",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=16, weight="bold"),
+            fg_color=("#F1F5F9", "#2D3542"),
+            hover_color=("#FEE2E2", "#450A0A"),
+            text_color=("#64748B", "#F87171"),
+            height=36,
+            width=36,
+            corner_radius=7,
+            command=self._on_remove_click
+        )
+
+        # 2. แถวกลาง: ไอคอน Badge + ชื่อไฟล์/ขนาด/สถานะ + ติ๊กถูก
+        self.detail_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.detail_frame.pack(fill="x", padx=14, pady=(2, 6))
+
+        self.badge_frame = ctk.CTkFrame(
+            self.detail_frame,
+            fg_color=self.badge_color,
+            corner_radius=8,
+            width=56,
+            height=48
+        )
+        self.badge_frame.pack(side="left", padx=(0, 10))
+        self.badge_frame.pack_propagate(False)
 
         self.lbl_badge_text = ctk.CTkLabel(
             self.badge_frame,
             text=self.file_type_badge,
-            font=ctk.CTkFont(family=FONT_TAHOMA_BOLD, size=18, weight="bold"),
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=16, weight="bold"),
             text_color="#FFFFFF"
         )
         self.lbl_badge_text.place(relx=0.5, rely=0.5, anchor="center")
 
-        # 2. File Title & Name
-        info_frame = ctk.CTkFrame(self, fg_color="transparent")
-        info_frame.grid(row=0, column=1, sticky="w", pady=(12, 4))
-
-        # หัวข้อการ์ด (ขนาด 20pt หนา ตามกรอบอ้างอิง)
-        self.lbl_title = ctk.CTkLabel(
-            info_frame,
-            text=self.title_label,
-            font=ctk.CTkFont(family=FONT_TAHOMA_BOLD, size=20, weight="bold"),
-            text_color=("#1E293B", "#F1F5F9")
+        # ติ๊กถูกสีฟ้าวงกลม (ตาม reference image)
+        self.lbl_check = ctk.CTkLabel(
+            self.detail_frame,
+            text="✓",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=16, weight="bold"),
+            fg_color="#2563EB",
+            text_color="#FFFFFF",
+            corner_radius=14,
+            width=28,
+            height=28
         )
-        self.lbl_title.pack(anchor="w")
 
-        # ชื่อไฟล์ (ขนาด 22pt หนา ชัดเจน)
+        self.text_frame = ctk.CTkFrame(self.detail_frame, fg_color="transparent")
+        self.text_frame.pack(side="left", fill="x", expand=True)
+
         self.lbl_filename = ctk.CTkLabel(
-            info_frame,
-            text="ยังไม่ได้เลือกไฟล์ (คลิกเลือกไฟล์ หรือลากไฟล์มาวาง)",
-            font=ctk.CTkFont(family=FONT_TAHOMA_BOLD, size=22, weight="bold"),
+            self.text_frame,
+            text="คลิกเลือกไฟล์ หรือลากมาวางที่นี่",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=21, weight="bold"),
+            text_color=("#64748B", "#94A3B8"),
+            anchor="w"
+        )
+        self.lbl_filename.pack(anchor="w", fill="x")
+
+        self.lbl_meta = ctk.CTkLabel(
+            self.text_frame,
+            text="ยังไม่ได้เลือกไฟล์",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT, size=19),
             text_color=("#94A3B8", "#64748B"),
             anchor="w"
         )
-        self.lbl_filename.pack(anchor="w", pady=(2, 2))
+        self.lbl_meta.pack(anchor="w", fill="x", pady=(1, 0))
 
-        # รายละเอียดขนาดไฟล์และสถานะ (ขนาด 18pt)
-        self.lbl_meta = ctk.CTkLabel(
-            info_frame,
-            text="รอการเลือกไฟล์...",
-            font=ctk.CTkFont(family=FONT_TAHOMA, size=18),
-            text_color=("#64748B", "#94A3B8")
-        )
-        self.lbl_meta.pack(anchor="w")
-
-        # 3. Right Action Buttons & Status Checkmark
-        btn_box = ctk.CTkFrame(self, fg_color="transparent")
-        btn_box.grid(row=0, column=2, rowspan=2, padx=(8, 16), pady=12, sticky="e")
-
-        # Checkmark Badge
-        self.lbl_check = ctk.CTkLabel(
-            btn_box,
-            text="✓",
-            font=ctk.CTkFont(family=FONT_TAHOMA_BOLD, size=18, weight="bold"),
-            fg_color="#2563EB",
-            text_color="#FFFFFF",
-            corner_radius=16,
-            width=32,
-            height=32
-        )
-        self.lbl_check.pack(side="right", padx=(8, 0))
-        self.lbl_check.pack_forget()
-
-        # Browse / Replace Button
-        self.btn_action = ctk.CTkButton(
-            btn_box,
-            text="📂 เลือกไฟล์",
-            font=ctk.CTkFont(family=FONT_TAHOMA_BOLD, size=18, weight="bold"),
-            fg_color=("#EFF6FF", "#1E293B"),
-            hover_color=("#DBEAFE", "#334155"),
-            text_color="#2563EB",
-            height=42,
-            width=120,
-            corner_radius=8,
-            command=self._on_action_click
-        )
-        self.btn_action.pack(side="right", padx=(6, 0))
-
-        # Remove / Clear Button
-        self.btn_remove = ctk.CTkButton(
-            btn_box,
-            text="✕",
-            font=ctk.CTkFont(family=FONT_TAHOMA_BOLD, size=18, weight="bold"),
-            fg_color=("#F1F5F9", "#2D3542"),
-            hover_color=("#FEE2E2", "#450A0A"),
-            text_color=("#64748B", "#F87171"),
-            height=42,
-            width=42,
-            corner_radius=8,
-            command=self._on_remove_click
-        )
-        self.btn_remove.pack(side="right")
-        self.btn_remove.pack_forget()
-
-        # 4. Fluent Progress Bar
+        # 3. แถวล่าง: Progress Bar สไตล์ Modern Upload (ตาม reference image)
         self.prog_bar = ctk.CTkProgressBar(
             self,
-            height=7,
-            corner_radius=4,
+            height=6,
+            corner_radius=3,
             fg_color=("#E2E8F0", "#334155"),
             progress_color="#2563EB"
         )
-        self.prog_bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 12))
+        self.prog_bar.pack(fill="x", padx=14, pady=(2, 10))
         self.prog_bar.set(0.0)
+
+        # 4. กล่องวิเคราะห์โครงสร้างไฟล์ Excel (STAFF TIME Smart Analysis)
+        self.analysis_box = ctk.CTkFrame(
+            self,
+            fg_color=("#F0FDF4", "#0D281E"),
+            border_width=1,
+            border_color=("#86EFAC", "#1E6545"),
+            corner_radius=8
+        )
+        self.lbl_analysis_title = ctk.CTkLabel(
+            self.analysis_box,
+            text="📊 ผลการวิเคราะห์โครงสร้างไฟล์ Excel (STAFF TIME Analysis):",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT_BOLD, size=18, weight="bold"),
+            text_color=("#16865C", "#34D399"),
+            anchor="w"
+        )
+        self.lbl_analysis_title.pack(anchor="w", padx=12, pady=(8, 2))
+
+        self.lbl_analysis_body = ctk.CTkLabel(
+            self.analysis_box,
+            text="",
+            font=ctk.CTkFont(family=DEFAULT_UI_FONT, size=16),
+            text_color=("#0F172A", "#E2E8F0"),
+            justify="left",
+            anchor="w"
+        )
+        self.lbl_analysis_body.pack(anchor="w", padx=12, pady=(0, 8))
 
     def set_file(self, filepath, meta_text=""):
         if not filepath or not os.path.exists(filepath):
@@ -477,21 +548,48 @@ class SmartFileCard(ctk.CTkFrame):
         fsize = os.path.getsize(filepath) / 1024.0 # KB
         size_str = f"{fsize:,.1f} KB" if fsize < 1024 else f"{(fsize/1024.0):,.2f} MB"
 
-        self.lbl_filename.configure(text=fname, text_color=("#0F172A", "#F8FAFC"))
-        sub = f"{size_str} • {meta_text}" if meta_text else f"{size_str} • พร้อมประมวลผล"
+        display_name = fname
+        if len(fname) > 34:
+            display_name = fname[:20] + "..." + fname[-11:]
+
+        self.lbl_filename.configure(text=display_name, text_color=("#0F172A", "#F8FAFC"))
+        sub = f"{size_str} • {meta_text}" if meta_text else f"{size_str} • พร้อมประมวลผล (Completed)"
         self.lbl_meta.configure(text=sub, text_color=("#16865C", "#34D399"))
 
-        # Visual state loaded
         self.prog_bar.set(1.0)
         self.lbl_check.pack(side="right", padx=(8, 0))
         self.btn_action.configure(text="🔄 เปลี่ยน")
-        self.btn_remove.pack(side="right", padx=(0, 6))
+        self.btn_remove.pack(side="left", padx=(6, 0))
         self.configure(border_color=("#86EFAC", "#10B981"))
+
+    def show_analysis(self, project_name="", dept_code="", cycle_str="", sheet_count=0, work_rule_desc=""):
+        lines = []
+        if project_name or dept_code:
+            dept_part = f"รหัส {dept_code}" if dept_code else ""
+            proj_part = project_name.strip().rstrip(' -:') if project_name else ""
+            comb = " - ".join(filter(None, [proj_part, dept_part]))
+            lines.append(f"• โครงการ / แผนก:  {comb}")
+        if cycle_str:
+            lines.append(f"• รอบการทำงาน:  {cycle_str}")
+        rule_text = work_rule_desc if work_rule_desc else "ตัดรอบสาย 07:30 น. (ตรงเวลา 0 นาที) | เวลาทำงานปกติ 07:30 - 16:30 น."
+        lines.append(f"• กฎเวลาเข้างาน:  {rule_text}")
+        if sheet_count > 0:
+            lines.append(f"• แผ่นงานที่ตรวจพบ:  {sheet_count} ชีตวันทำงาน (พร้อมประมวลผล)")
+        
+        self.lbl_analysis_body.configure(text="\n".join(lines))
+        self.analysis_box.pack(fill="x", padx=14, pady=(2, 10))
+
+    def hide_analysis(self):
+        try:
+            self.analysis_box.pack_forget()
+        except Exception:
+            pass
 
     def clear_file(self):
         self.current_filepath = ""
-        self.lbl_filename.configure(text="ยังไม่ได้เลือกไฟล์ (คลิกเลือกไฟล์ หรือลากไฟล์มาวาง)", text_color=("#94A3B8", "#64748B"))
-        self.lbl_meta.configure(text="รอการเลือกไฟล์...", text_color=("#64748B", "#94A3B8"))
+        self.hide_analysis()
+        self.lbl_filename.configure(text="คลิกเลือกไฟล์ หรือลากมาวางที่นี่", text_color=("#64748B", "#94A3B8"))
+        self.lbl_meta.configure(text="ยังไม่ได้เลือกไฟล์", text_color=("#94A3B8", "#64748B"))
         self.prog_bar.set(0.0)
         self.lbl_check.pack_forget()
         self.btn_remove.pack_forget()
@@ -509,7 +607,7 @@ class SmartFileCard(ctk.CTkFrame):
 
 
 # -------------------------------------------------------------
-# 4. Overwrite Confirmation Dialog (สำหรับ Save Mode ใหม่)
+# 4. Overwrite Confirmation Dialog
 # -------------------------------------------------------------
 
 class OverwriteConfirmationDialog(ctk.CTkToplevel):

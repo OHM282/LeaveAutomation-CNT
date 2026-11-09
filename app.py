@@ -35,6 +35,7 @@ import urllib.error
 from datetime import datetime, timedelta, time, date
 import tkinter as tk
 from tkinter import filedialog, messagebox
+import tkinter.font as tkfont
 
 # เปิด High-DPI ให้ตัวหนังสือคมชัด ไม่เบลอบนจอความละเอียดสูง
 try:
@@ -59,6 +60,13 @@ import pandas as pd
 from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
 from cntiweb_dialog import CNTIWEBSyncDialog
+from auto_updater import (
+    verify_exe_integrity,
+    verify_zip_integrity,
+    extract_exe_from_zip,
+    build_powershell_updater_script,
+    execute_powershell_updater
+)
 from fluent_ui import (
     FluentDesignTokens,
     ActivityHistoryDialog,
@@ -68,7 +76,7 @@ from fluent_ui import (
 )
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.5"
 DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 
 # -------------------------------------------------------------
@@ -252,15 +260,17 @@ def save_app_settings(data):
 
 
 def center_window(window, width, height, parent=None):
-    """จัดตำแหน่งหน้าต่างให้อยู่กึ่งกลางหน้าจอหรือกึ่งกลางหน้าต่างแม่"""
+    """จัดตำแหน่งหน้าต่างให้อยู่กึ่งกลางหน้าจอหรือกึ่งกลางหน้าต่างแม่ พร้อมปรับขนาดอัตโนมัติไม่ให้ล้นจอ"""
     window.update_idletasks()
+    sw = window.winfo_screenwidth()
+    sh = window.winfo_screenheight()
+    width = min(width, max(820, sw - 60))
+    height = min(height, max(460, sh - 90))
     if parent:
         parent.update_idletasks()
         x = parent.winfo_x() + (parent.winfo_width() - width) // 2
         y = parent.winfo_y() + (parent.winfo_height() - height) // 2
     else:
-        sw = window.winfo_screenwidth()
-        sh = window.winfo_screenheight()
         x = (sw - width) // 2
         y = (sh - height) // 2
     x = max(20, x)
@@ -505,18 +515,37 @@ def ensure_clock_icon():
 CNT_LOGO_B64 = "iVBORw0KGgoAAAANSUhEUgAAAGsAAABOCAYAAAAn3uiJAAAJYklEQVR4nO1d3XHbOBCGM3kPOzilgjAVnFxBZDZg+cHPsSqwVYHsZz2IaUBWKhBTQXgVHK+C41WQm+XumiAIgKAEUSSjneFoSJEAiA/7A2B3eSWGSNF6IoSYCiE+CSFCOgLLExkdP4QQaXFs7+F8UHQlhkLRGgC5FULMhBAA1rEEoH0TQuyGAlz/wYrWcyHEV+KeU1EihFiK7T389paueg7SoycuGgVoVz0VdyvSSeeinRBi0Tfx2C+wovUTcZMrJWQ0sAGRVToYgQ+IOz/RAHAVpzkBFoueUD/AitbQoa+O3LQjwyAR2/v8wLrASPlCv00UE2jt6xodWDj6Xxt0Uy6EeBFCPHvtNJwCACeDfmyyHK/PDdhVD4DaN8yRnknp5ydsx4T05KzPgF31GCjonDuxvU8dOjqUdNGf0r+gz1i3pY0dHa1BDG8sXH5WwM4DFnbwTwtQdj0RHTxBTgm4F6OlhzptY+GyswHWPVjYGXuLVXZntMCiYuQ/ejLrExoQes6N1huLLoNVjxvRMb3rukLSDe2AAk6M1gDw3uP8a2rVldv7uwJMPc1omjFizorWM7L82gD1QAD7JjD9rxvvsnPY50ad6pHed1WRpAt0tDQAZesolaDTQA/9JV0DYyMwcPJSuBBwWLQWhnZA+z6L0YGFuiYwjPCnA4HaOU2Qy4nwLYm/pOX630KxOJnCgvO39zC9GIkYROvvb80/0MEfax3dDFRM3Nh+7Q4tSdFafOFzYMG6vcOAOcu03lc3z6P1ygJURrotUe63GSxVQHUg4Qo/cF2VZJ0Gz0XrpeZdgGtBrz4NHywUQbrOT2p6Ck1zePE285vQYiEChzYbEThXc7EynwlUdW532wVYXZjups5ftjBA0gMnolMaAH4I69cZJjC1cDWEeg1WXbzg0k+iAXVyghWDlfBJKA10bYFV/AGDhUpZB8CLhqtg614l6JSbI5V3eIJRHxsmyrYF6d5z1sxicqtcpXvRwyy+Oq08d2R1sJU0HTJY8gq4vK6WO4jKzOP8JbDozvaEAyh1fN/BgKUbad8dRaXbCoM7PdJ8zxcl4+EsnnzWKT1QVPogn8YG75XJFA6Vs/Q6oj4pdRWVbSk3GAG+Rr9payUcIlhTR9ExcRy1bcm0vdHGe8pMZsMnGNN+lkqmuZWP+VBimCj7MuV17ZyMBazqaDSb076cKxcWY8MHB+RjBusf5Vwv3315wm4L/RgbOtSfKd8R9UEMnpoWBg746tmUHx1Yf1TOTBuAPi2qrXHxNfBmbIwULNeR7Nei2hYrITpjYH6kKX8a4+gMYOWOIGQdrQQsDNcfPYOVDxEs3QjTibdu1ti2hciNDQOj/faGWVRnQwQrc3zJH4a5UNChsREeUNZpLdlOwcJG5w4izrQG6N+03hqNjUNIx/3JkA0MXeO/OG43fD0Jd20LY8PH6Nfp1XTIYLmKuJeT70FVCVyjDyfzto6PNc2zgWUScXNHvwZYFpqeyNjYHVGC3gVhe3+KbZ2OwLKJOHfT+rVjY8NOpXevSicFqqtJ8YuT6xZylw5YDBGKPAOGA8nkS2Ejk78IuHEPHqydUcTpdYnJtP7pfWMPfezdjQ2zF1bWRe6M04OF5rKJu540q+QmcTghDns4o7GxMnphjSgwIaDAhMApxgn9122gpOSm1l5PAHceElNlji0DrvooRhVMZ05Iove4dQv5yUjMfreKIbQov1B5QesgOPtgAyfUkxsX54h8hJAZnd6JKSxUvX9u8X/XEQCQK6LzOJdsewx0p7HFXW+RmPQDbFXUQUEL8bqFERDSygIfE8t9rqvtppAiTBfUIXULFoqeZUvAEgoFffbcmofGCbddFNdjv0aaB+PV4typF4nV9D3w7DHzLnt6oeZcUvBcp1x1TrCacmGkpLgzh2RZU0fgoKyEjBGzQYBzuY2lbebBNOJ0QE2AuaeQiwqO47RAgVIGRvG7iKzmFHq/YTogd8C6ya4ZFbpr5dCOY2PFBp/CzjXXYOIdtDLwu6nus4m+foHlvmqhToS/HbgSwRNk1yRdi67yXAwHrHJJZ9PC0stJj8ip6lQCcD40RPUfnkLvtwWrFIuPZ3RvzinFXeeJtIYHVtXC23SchTr2GMf8G4HlfyJs46TYmjCyJ9R/sI6bCB83Qe4ZDQcs/UoDexmxD586KeZ870LK/570nYMudKELXehCF7rQhS50oQtd6EJdTorLxdOQll9g+2En7ffgZyDkc/zlzbqMclzs6L49Zetc0Eo63BvQffAsX9P5i99S/bGSsPjubTKL1yZ0LadzQfXtK88zYTvA9RkD6uqOpfxFvBd6dz7nNOG3RYJjfQJlaDe0bVpbAC6XyyaGvtV9NHT19g5SO9i7aS+tck8pcoNdueSlHflc3nLgBu2lMkLp21j8cnPFq1UtP6i4kOEgeqBrc+k5KG8mtVnOuV53QcMO43r580sqcd0bqpfP+ct2/K66/O5cr84lQP4IDfZHGd+lW6TmeldqO94RwiFxzzW5fbnvxsIz+FysWa/jcyjvjo4fxYjBZzjygutW944YoNzAiW45BMuQWe5429a8S36M9O298bD5iYSSN9UNueKV9VfLWSjtWKmpwvllU+nFML126VcHAQH6pqDYAZpqOhs/4IydPpfEoCuB2OLQnFUhysqFV7jO2yh2wpEMHcS/ti36jDj2P8s9EL35Szq3pSOPqbxXqrsaVVMtZykxSkZ99o/dybPu/Ij7PHqOAzCmb8mHZULnkgVdh61x9LdwibUqxXAmZaa5le7IqE0uH93k3ecd/UL40L+Ge3nk60J71Lr5sC0Mf1M4igeuXN9S078c7Pcog5VWOgLFInCSrChB2T1pY2aRdZc6tqUy9tJ93BgX3wcZmJA6BJI7ys9yMHcT+CGttt9IHGkS9czJ9s+/Q3+UR9bwUTcwTp4kqVKWXS1HblMts8A7EisxuS//olHIG3JuhA1JNZkyOVb4lcqekbxv8mv4QPfiZ5NQny3ov7mGc5toR20DbmKw4Xze8D52MVge5cCWr2Nbue5fkpEjf55DLmevtONZvve99Nmh75JMj8kk5gSL3HD5fKGMvhtJeV9TQHQmovVnaZeXPZOY1PLRiRLLgPaUI3ZbmLv8X1lG9TpQPZABOAqBYbGKHVg1DLhubgu/D3/qiTtNfW8grk/lVnQuLevGd8ZrcplM8A5sM3A7QL8W7fgfBq7SKQwAdzYAAAAASUVORK5CYII="
 
 def ensure_cnt_logo():
-    """โหลดหรือสร้างไฟล์ cnt_logo.png เพื่อใช้เป็นโลโก้บริษัท Christiani & Nielsen"""
+    """ตรวจสอบหรือสร้างไฟล์ภาพ cnt_logo.png และ cnt_logo_white.png (สำหรับธีมมืด)"""
     logo_path = get_resource_path("cnt_logo.png")
-    if os.path.exists(logo_path):
-        return logo_path
-    try:
-        target_path = os.path.join(os.path.abspath(os.path.dirname(__file__)), "cnt_logo.png")
-        import base64
-        with open(target_path, "wb") as f:
-            f.write(base64.b64decode(CNT_LOGO_B64))
-        return target_path
-    except Exception:
-        return None
+    base_dir = os.path.abspath(os.path.dirname(__file__))
+    if not os.path.exists(logo_path):
+        try:
+            target_path = os.path.join(base_dir, "cnt_logo.png")
+            import base64
+            with open(target_path, "wb") as f:
+                f.write(base64.b64decode(CNT_LOGO_B64))
+            logo_path = target_path
+        except Exception:
+            return None, None
+
+    # สร้างหรือตรวจสอบโลโก้สีขาวสำหรับธีมมืด (Dark Mode Pure White Glow)
+    white_path = os.path.join(os.path.dirname(logo_path), "cnt_logo_white.png")
+    if not os.path.exists(white_path):
+        try:
+            from PIL import Image
+            im = Image.open(logo_path).convert('RGBA')
+            r, g, b, a = im.split()
+            white_im = Image.merge('RGBA', (
+                Image.new('L', im.size, 255),
+                Image.new('L', im.size, 255),
+                Image.new('L', im.size, 255),
+                a
+            ))
+            white_im.save(white_path)
+        except Exception:
+            white_path = logo_path
+    return logo_path, white_path
+
 
 
 def get_default_column_config():
@@ -1356,9 +1385,18 @@ def parse_approval_records(df_appr, target_dates, log_callback):
             
         start_date = min(parsed_dates)
         end_date = max(parsed_dates)
-        
+
+        # ตรวจสอบกรณีระบุวันที่เดียวแต่มีระบุจำนวนวันใน Col F (เช่น ลาคลอด 90 วัน หรือ ลาต่อเนื่องหลายวัน)
+        if len(parsed_dates) == 1 and dur_raw:
+            m_days = re.search(r'(\d+(?:\.\d+)?)\s*วัน', str(dur_raw))
+            if m_days:
+                num_days = float(m_days.group(1))
+                if num_days > 1:
+                    end_date = start_date + timedelta(days=int(num_days) - 1)
+
         is_partial, hrs = parse_leave_duration(dur_raw)
-        is_unpaid = is_unpaid_leave(type_raw)
+        total_span_days = (end_date - start_date).days + 1
+        is_multi_day = (total_span_days > 1)
                 
         cur_d = start_date
         while cur_d <= end_date:
@@ -1366,9 +1404,10 @@ def parse_approval_records(df_appr, target_dates, log_callback):
                 is_sunday = (cur_d.weekday() == 6)
                 is_holiday, h_name = is_company_holiday(cur_d)
 
-                # กฎ v1.4.2: หากลาคร่อมวันหยุดบริษัท หรือวันอาทิตย์ ให้ข้ามวันอาทิตย์และวันหยุดไป ไม่บันทึกเป็นวันลา
-                # ยกเว้นกรณี "ลาไม่ได้รับค่าจ้าง" (Unpaid leave) ให้นับวันหยุดและวันอาทิตย์เป็นวันลาด้วยตามระเบียบ
-                if (is_sunday or is_holiday) and not is_unpaid:
+                # กฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (Holiday & Sunday Skip Engine):
+                # ถ้าลามากกว่า 1 วันต่อกัน (รวมถึงการลาช่วงยาว เช่น ลาคลอด/ลาไม่รับค่าจ้าง 90 วัน) แล้วไปตรงกับวันอาทิตย์ หรือวันหยุดบริษัท
+                # "ให้ไม่นับเป็นการลา ให้ถือว่าเป็นวันหยุด หรือหยุดนักขัตฤกษ์"
+                if is_sunday or is_holiday:
                     skipped_holiday_leave_count += 1
                     cur_d += timedelta(days=1)
                     continue
@@ -1617,27 +1656,26 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
         is_unpaid = is_unpaid_leave(clean_name) or is_unpaid_leave(rec.get('leave_type_raw', ''))
 
         # ตรวจสอบเงื่อนไขวันอาทิตย์:
-        # กฎ v1.4.2: หากเป็นวันอาทิตย์ และไม่ใช่ลาไม่ได้รับค่าจ้าง ให้ข้าม ไม่บันทึกเป็นวันลา
+        # กฎ: หากเป็นวันอาทิตย์ ให้ไม่นับเป็นการลา ให้ถือว่าเป็นวันหยุดประจำสัปดาห์ ข้าม ไม่บันทึกเป็นวันลา
         is_sunday = (rec['date'].weekday() == 6)
-        if is_sunday and not is_unpaid:
+        if is_sunday:
             counts['leave_skips'] += 1
             evaluated_items.append({
                 'sheet': sheet_name, 'date': rec['date'], 'emp_id': rec['emp_id'],
                 'input_name': rec['emp_raw'], 'sheet_name': s_name, 'type': 'วันอาทิตย์',
                 'leave_type': clean_name, 'status': 'ℹ️ ข้าม: วันอาทิตย์ (ไม่นับเป็นวันลา)', 'status_type': 'skip_sunday',
                 'scans': scans_str, 'target_cells': '-', 'action': f"ข้าม: วันอาทิตย์เป็นวันหยุดประจำสัปดาห์ ไม่นำวันลา '{clean_name}' มาบันทึก",
-                'detail': f"วันอาทิตย์ (วันหยุดประจำสัปดาห์) ยกเว้นลาไม่ได้รับค่าจ้างเท่านั้นที่นับวันหยุด", 'row': row, 'cell_updates': {},
+                'detail': f"วันอาทิตย์ (วันหยุดประจำสัปดาห์) ไม่บันทึกเป็นวันลา", 'row': row, 'cell_updates': {},
                 'audit_entry': {"sheet": sheet_name, "emp_id": rec['emp_id'], "input_name": rec['emp_raw'], "sheet_name": s_name, "type": "วันอาทิตย์", "status": "ℹ️ ข้าม (วันอาทิตย์)", "scans": scans_str, "detail": f"วันอาทิตย์ไม่บันทึกวันลา '{clean_name}'"}
             })
             continue
 
         # ตรวจสอบเงื่อนไขวันหยุดบริษัท:
-        # กฎ: ในกรณีที่เป็นวันหยุดบริษัท จะไม่เอาเงื่อนไขการลาปกติไปกรอกลงช่อง G
-        # - คนที่ไม่มีสแกน: บังคับกรอก 'น' ในช่อง Q และช่อง G ต้องว่างเปล่า (ล้างค่าวันลาออก)
+        # กฎ: ในกรณีที่เป็นวันหยุดบริษัท จะไม่เอาเงื่อนไขการลาไปกรอกลงช่อง G
+        # - คนที่ไม่มีสแกน: บังคับกรอก 'น' ในช่อง Q และช่อง G ต้องว่างเปล่า (ล้างค่าวันลาออก ถือเป็นวันหยุดนักขัตฤกษ์)
         # - คนที่มีสแกน: ปล่อยตามสูตรคำนวณของ Excel (ไม่กรอก 'น' และไม่ลงวันลาในช่อง G)
-        # ข้อยกเว้น v1.4.2: หากเป็น "ลาไม่ได้รับค่าจ้าง" (is_unpaid) ให้นับวันหยุดเป็นวันลาด้วย (บันทึกช่อง G และ Q='อ')
         is_holiday, holiday_name = is_company_holiday(rec['date'], ws, leave_code_col=leave_code_col)
-        if is_holiday and not is_unpaid:
+        if is_holiday:
             if h_in or h_out:
                 # มีสแกนทำงาน: ปล่อยตามสูตรคำนวณ ไม่ลงวันลาใดๆ
                 cell_updates = {}
@@ -2368,9 +2406,7 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
                 g_cell = ws[f"{leave_type_col}{r}"]
                 g_val = str(g_cell.value or '').strip()
 
-                # ข้อยกเว้น v1.4.2: คนที่ลาไม่ได้รับค่าจ้าง (รหัส 'อ' หรือข้อความลาไม่ได้รับค่าจ้าง) ให้นับวันหยุดเป็นวันลา ห้ามลบ/แทนที่
-                if is_unpaid_leave(g_val) or (q_val == 'อ' and is_unpaid_leave(g_val)):
-                    continue
+                # วันหยุดบริษัท/วันอาทิตย์: ไม่นับเป็นการลา ให้ถือว่าเป็นวันหยุดหรือวันหยุดนักขัตฤกษ์
 
                 if not h_in and not h_out:
                     if is_holiday and q_val != 'น':
@@ -3001,6 +3037,7 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
 class ManualDialog(ctk.CTkToplevel):
     def __init__(self, parent, icon_path=None):
         super().__init__(parent)
+        self.parent = parent
         self.title("คู่มือการใช้งานระบบ CNT STAFF TIME AUTOMATION - BY WERAWAT THAMRONGDULLAPARK")
         center_window(self, 1180, 860, parent)
         self.minsize(1040, 720)
@@ -3015,11 +3052,12 @@ class ManualDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.lift()
+        self.transient(self.parent)
         self.attributes("-topmost", True)
-        self.after_idle(lambda: self.attributes("-topmost", False))
-        self.grab_set()
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
@@ -3053,7 +3091,7 @@ class ManualDialog(ctk.CTkToplevel):
             pass
 
         tabs = [
-            ("✨ ฟังก์ชันใหม่ v1.4.2", self._build_tab_v14_features),
+            ("✨ ฟังก์ชันใหม่ v1.4.5", self._build_tab_v14_features),
             ("ขั้นตอนใช้งาน 3 ขั้นตอน", self._build_tab_steps),
             ("กฎเวลาและรหัสวันลา", self._build_tab_rules),
             ("ระบบกันพลาด 5 ชั้น", self._build_tab_safeguards),
@@ -3112,15 +3150,25 @@ class ManualDialog(ctk.CTkToplevel):
         scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
         scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
-        # การ์ดใหม่ v1.4.2: กฎการลาคร่อมวันหยุดบริษัท/วันอาทิตย์ และปฏิทินวันหยุด 2026-2027
-        c0 = self._create_card(scroll, "ฟังก์ชันใหม่ v1.4.2", "#ef4444", "📅 กฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (Holiday & Sunday Skip Engine)")
+        # การ์ดใหม่ v1.4.3: กฎการลาคร่อมวันหยุดบริษัท/วันอาทิตย์ และปฏิทินวันหยุด 2026-2027
+        c0 = self._create_card(scroll, "ฟังก์ชันใหม่ v1.4.5", "#ef4444", "📅 กฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (Holiday & Sunday Skip Engine)")
         desc0 = (
-            "• ข้ามวันหยุดบริษัทและวันอาทิตย์อัตโนมัติ: หากพนักงานยื่นลาติดต่อกันหลายวัน (เช่น ลาพักร้อน/ลาป่วย 5-10 วัน) แล้วช่วงวันลาคร่อมวันอาทิตย์หรือวันหยุดตามประเพณีของบริษัท โปรแกรมจะ 'ข้าม' วันอาทิตย์และวันหยุดนั้นๆ ไปโดยอัตโนมัติ ไม่นำไปบันทึกเป็นวันลา\n"
-            "• ข้อยกเว้นกรณี 'ลาไม่ได้รับค่าจ้าง' (Leave without pay): ให้นับวันหยุดและวันอาทิตย์เป็นวันลาด้วยตามระเบียบบริษัท (บันทึกรหัส 'อ' และลงวันลาในช่อง G อย่างถูกต้อง)\n"
-            "• รวมประกาศวันหยุดประจำปี 2026 และ 2027 ครบถ้วน 100%: บรรจุวันหยุดตามประกาศทางการ บมจ.คริสเตียนีและนีลเส็น (ไทย) ปี 2569 (HR/A019/2025) 15 วัน และปี 2570 (HR/A031/2026) 15 วัน รวม 30 วัน\n"
-            "• การันตีความปลอดภัย: บันทึกรายงานผลอย่างละเอียดใน Audit Report ให้ผู้ดูแลตรวจสอบความถูกต้องได้ทุกขั้นตอน"
+            "• ข้ามวันหยุดบริษัทและวันอาทิตย์อัตโนมัติ:\n"
+            "  หากพนักงานยื่นลาติดต่อกันมากกว่า 1 วัน (เช่น ลาพักร้อน/ลาป่วย/ลาไม่รับค่าจ้าง/ลาคลอด 5-90 วัน)\n"
+            "  แล้วช่วงวันลาคร่อมวันอาทิตย์หรือวันหยุดตามประเพณีของบริษัท โปรแกรมจะ 'ไม่นับเป็นการลา'\n"
+            "  โดยถือว่าเป็นวันหยุดประจำสัปดาห์ หรือวันหยุดนักขัตฤกษ์ตามระเบียบ\n\n"
+            "• วันหยุดนักขัตฤกษ์ถือเป็นวันหยุดตามปกติ:\n"
+            "  พนักงานที่ไม่มีสแกนทำงาน จะบันทึกรหัส 'น' ในช่อง Q และช่อง G จะเว้นว่าง\n"
+            "  (ไม่ถูกทับด้วยข้อความวันลาหรือรหัสวันลาใด ๆ ทั้งสิ้น)\n\n"
+            "• รองรับการลาต่อเนื่องระยะยาว (เช่น ลาคลอด / ลาไม่รับค่าจ้าง 90 วัน):\n"
+            "  ประมวลผลช่วงวันลาได้อย่างแม่นยำ ทุกวันอาทิตย์และวันหยุดนักขัตฤกษ์ที่ตกอยู่ในช่วง 90 วัน\n"
+            "  จะถูกยกเว้นจากการเป็นวันลา 100%\n\n"
+            "• รวมประกาศวันหยุดประจำปี 2026 และ 2027 ครบถ้วน 100%:\n"
+            "  บรรจุวันหยุดตามประกาศทางการ บมจ.คริสเตียนีและนีลเส็น (ไทย)\n"
+            "  ปี 2569 (HR/A019/2025) 15 วัน และปี 2570 (HR/A031/2026) 15 วัน รวม 30 วัน\n\n"
+            "• การันตีความปลอดภัย: บันทึกรายงานผลอย่างละเอียดใน Audit Report ให้ตรวจสอบได้ทุกขั้นตอน"
         )
-        lbl0 = ctk.CTkLabel(c0, text=desc0, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl0 = ctk.CTkLabel(c0, text=desc0, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl0.pack(anchor="w", padx=22, pady=(0, 18))
 
         # การ์ด 1: ซิงค์คลาวด์ CNTIWEB 1-Click
@@ -3132,7 +3180,7 @@ class ManualDialog(ctk.CTkToplevel):
             "• ซิงค์ 2 รายการพร้อมกันในคลิกเดียว: ทั้ง 'วันลาอนุมัติ (Online Leave)' และ 'ใบแจ้งเวลาทำงาน/ลืมสแกน (Attendance Confirmation)'\n"
             "• ปลอดภัยสูงสุด: เข้ารหัสบันทึกรหัสผ่านไว้เฉพาะในเครื่อง ไม่ต้องกรอกซ้ำ และตรวจสอบสถานะเครือข่ายก่อนเชื่อมต่อเสมอ"
         )
-        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl1.pack(anchor="w", padx=22, pady=(0, 18))
 
         # การ์ด 2: นำเข้าเวลาสแกนนิ้ว Batch
@@ -3143,7 +3191,7 @@ class ManualDialog(ctk.CTkToplevel):
             "• กรอกรหัส AC-No และเวลาเข้า-ออกลงคอลัมน์ A-E ของชีทวันนั้นๆ ทันที\n"
             "• เชื่อมโยงสูตรอัตโนมัติ: สูตรในชีทรายวันจะคำนวณชั่วโมง (ช่อง G-P) และดึงเข้าสู่ชีท Hours และชีทสรุปงวด WK.3-4-5 ให้ครบถ้วน 100% ไม่ต้องกรอกซ้ำ"
         )
-        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl2.pack(anchor="w", padx=22, pady=(0, 18))
 
         # การ์ด 3: โครงสร้าง Excel & VBA ใหม่
@@ -3153,7 +3201,7 @@ class ManualDialog(ctk.CTkToplevel):
             "• สอดคล้องกับ VBA Grace Period 5 นาที: โปรแกรมคำนึงถึงสูตรปัดเศษ -TIME(0,5,0) ในคอลัมน์ I ของ Excel ทำให้การประมวลผลและการตรวจสอบตรงกับ VBA 100%\n"
             "• ตรวจจับ Work Policy จากชีท Hours (คอลัมน์ AD): พนักงานประเภทพิเศษ เช่น WFH (Work From Home), HO (Head Office), Student จะได้รับการยกเว้นจากการแจ้งเตือนขาดงานผิดปกติโดยอัตโนมัติ"
         )
-        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl3.pack(anchor="w", padx=22, pady=(0, 18))
 
         # การ์ด 4: Enterprise Safety & Keep VBA
@@ -3165,7 +3213,7 @@ class ManualDialog(ctk.CTkToplevel):
             "• สำรองข้อมูลอัตโนมัติ: ก่อนบันทึกทับไฟล์จริง โปรแกรมจะสร้างไฟล์สำรองนามสกุล .bak ไว้อัตโนมัติเสมอในโฟลเดอร์เดียวกัน\n"
             "• ป้องกันการบันทึกทับขณะเปิดไฟล์: หากไฟล์กำลังถูกเปิดอยู่ใน Microsoft Excel ระบบจะแจ้งเตือนให้ปิดไฟล์ก่อนอย่างปลอดภัย"
         )
-        lbl4 = ctk.CTkLabel(c4, text=desc4, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl4 = ctk.CTkLabel(c4, text=desc4, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl4.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_steps(self, parent):
@@ -3175,22 +3223,22 @@ class ManualDialog(ctk.CTkToplevel):
         # ขั้นตอนที่ 1
         c1 = self._create_card(scroll, "ขั้นตอนที่ 1", "#1d4ed8", "เลือก 'ไฟล์ STAFF TIME (.xlsx)' ประจำงวด")
         desc1 = (
-            "• คลิกปุ่ม 'เลือกไฟล์ STAFF TIME...' หรือสามารถ ลากไฟล์มาวาง (Drag & Drop) ลงในกรอบที่ 1 ได้ทันที\n"
+            "• คลิกปุ่ม 'เลือกไฟล์ STAFF TIME...' หรือลากไฟล์มาวาง (Drag & Drop) ลงในกรอบที่ 1 ได้ทันที\n"
             "• เลือกไฟล์หลักของโครงการประจำงวด เช่น 'STAFF TIME-11.2026.xlsx'\n"
-            "• ระบบจะตรวจสอบโครงสร้างและค้นหาชีทรายวันทั้งหมดให้โดยอัตโนมัติ (เช่น ชีท 11.10.26 ถึง 31.10.26)"
+            "• ระบบจะตรวจสอบโครงสร้างและค้นหาชีทรายวันทั้งหมดให้อัตโนมัติ (เช่น ชีท 11.10.26 ถึง 31.10.26)"
         )
-        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl1.pack(anchor="w", padx=22, pady=(0, 18))
 
         # ขั้นตอนที่ 2
         c2 = self._create_card(scroll, "ขั้นตอนที่ 2", "#4f46e5", "เลือกไฟล์ข้อมูลนำเข้า (วันลา หรือ ใบแจ้งเวลา)")
         desc2 = (
-            "• ช่อง 2.1 (การลาที่ได้รับการอนุมัติ): เลือกไฟล์ 'อนุมัติ.xlsx' ที่ Export ออกมาจากระบบ CNTIWEB\n"
+            "• ช่อง 2.1 (การลาที่ได้รับการอนุมัติ): เลือกไฟล์ 'อนุมัติ.xlsx' ที่ Export มาจากระบบ CNTIWEB\n"
             "• ช่อง 2.2 (ใบแจ้งการมาทำงาน): เลือกไฟล์ 'ใบแจ้งการมาทำงาน.xlsx' ที่ Export จากระบบ CNTIWEB\n"
-            "• 💡 สะดวกยิ่งขึ้น: ท่านสามารถลากไฟล์มาวาง (Drag & Drop) ได้ทั้งสองช่อง หรือลากทั้ง 2 ไฟล์พร้อมกันลงโปรแกรมได้ทันที\n"
+            "• 💡 สะดวกยิ่งขึ้น: ลากไฟล์มาวาง (Drag & Drop) ได้ทั้งสองช่อง หรือลากทั้งสองไฟล์พร้อมกันได้ทันที\n"
             "• สามารถเลือกทำพร้อมกันทั้ง 2 ไฟล์ หรือทำทีละไฟล์ก็ได้ตามต้องการ"
         )
-        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl2.pack(anchor="w", padx=22, pady=(0, 18))
 
         # ขั้นตอนที่ 3
@@ -3200,7 +3248,7 @@ class ManualDialog(ctk.CTkToplevel):
             "• ปุ่ม '⚡ เริ่มประมวลผลและบันทึกข้อมูล': บันทึกข้อมูลและสร้างไฟล์ใหม่ทันที พร้อมออกรายงานผล Audit Report .xlsx ให้ครบถ้วน\n"
             "• ปุ่ม '📊 วิเคราะห์เวลาทำงานผิดปกติ': ตรวจจับพนักงานที่ลืมสแกนนิ้ว สแกนรอบเดียว หรือยื่นใบแจ้งเวลาซ้ำ พร้อมส่งออก Excel สรุปผลได้ทันที"
         )
-        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl3.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_rules(self, parent):
@@ -3223,7 +3271,7 @@ class ManualDialog(ctk.CTkToplevel):
             "3. เติมหมายเหตุอัตโนมัติ:\n"
             "   • ระบบจะเติมคำว่า 'มีใบแจ้งฯ' ลงในช่องประเภทลา (ช่อง G) ให้โดยอัตโนมัติ เพื่อให้ผู้ดูแลตรวจสอบได้ง่าย"
         )
-        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl1 = ctk.CTkLabel(c1, text=desc1, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl1.pack(anchor="w", padx=22, pady=(0, 18))
 
         # กฎรหัสย่อวันลา
@@ -3238,21 +3286,22 @@ class ManualDialog(ctk.CTkToplevel):
             "3. กรณีการลาไม่เต็มวัน (ระบุชั่วโมง):\n"
             "   • ระบบจะระบุจำนวนชั่วโมงชัดเจน เช่น 'ลาป่วย 3 ชม.' และปรับเวลาเข้า-ออกงานให้สอดคล้องกับชั่วโมงที่ลาโดยอัตโนมัติ"
         )
-        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl2 = ctk.CTkLabel(c2, text=desc2, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl2.pack(anchor="w", padx=22, pady=(0, 18))
 
         # กฎวันหยุดบริษัทและการลาคร่อมวันหยุด
         c3 = self._create_card(scroll, "กฎการลาคร่อมวันหยุด", "#059669", "🏖️ กฎการลาคร่อมวันหยุดบริษัทและวันอาทิตย์ (Weekend & Holiday Leave Policy)")
         desc3 = (
             "1. กรณีลาคร่อมวันอาทิตย์หรือวันหยุดบริษัท (Multi-Day Consecutive Leave):\n"
-            "   • สำหรับวันลาปกติทุกประเภท (ลาพักร้อน, ลาป่วย, ลากิจ ฯลฯ) หากลาคร่อมวันอาทิตย์หรือวันหยุดบริษัท ระบบจะ 'ข้าม' วันอาทิตย์และวันหยุดนั้นๆ ไปโดยไม่บันทึกเป็นวันลา\n"
-            "   • ในชีทวันหยุดบริษัท พนักงานจะได้รับการลงรหัส 'น' (กรณีไม่มีสแกน) หรือปล่อยตามสูตรคำนวณ (กรณีมีสแกนทำงาน) ตามปกติ\n\n"
-            "2. ข้อยกเว้นพิเศษ 'ลาไม่ได้รับค่าจ้าง' (Leave without pay / รหัส อ):\n"
-            "   • ตามระเบียบบริษัท หากพนักงานลาไม่ได้รับค่าจ้าง ระบบจะ 'นับวันหยุดและวันอาทิตย์เป็นวันลา' ด้วย (ลงรหัส 'อ' และบันทึก 'ลาไม่ได้รับค่าจ้าง' ในช่อง G)\n\n"
+            "   • หากพนักงานยื่นลาติดต่อกันมากกว่า 1 วัน (เช่น ลาพักร้อน, ลาป่วย, ลาไม่รับค่าจ้าง, ลาคลอด 5-90 วัน) แล้วช่วงวันลาไปตรงกับวันอาทิตย์หรือวันหยุดบริษัท ระบบจะ 'ไม่นับเป็นการลา'\n"
+            "   • วันอาทิตย์: ถือเป็นวันหยุดประจำสัปดาห์ ไม่นำวันลามาบันทึก\n"
+            "   • วันหยุดบริษัท/วันหยุดนักขัตฤกษ์: ถือเป็นวันหยุดตามปกติ บันทึกรหัส 'น' (กรณีไม่มีสแกน) หรือปล่อยตามสูตรคำนวณ (กรณีมีสแกนทำงาน) และช่องวันลา (ช่อง G) จะว่างเปล่า\n\n"
+            "2. รองรับการลาต่อเนื่องระยะยาว (เช่น ลาคลอด / ลาไม่รับค่าจ้าง 90-98 วัน):\n"
+            "   • ทุกวันอาทิตย์และวันหยุดนักขัตฤกษ์ที่ตกอยู่ในช่วง 90 วัน จะได้รับการยกเว้นจากการเป็นวันลาอย่างสมบูรณ์แบบ\n\n"
             "3. บรรจุปฏิทินวันหยุดบริษัท 2569 (2026) และ 2570 (2027) รวม 30 วัน:\n"
             "   • ตรวจสอบวันหยุดตามประกาศฝ่ายทรัพยากรบุคคลของ CNT อัตโนมัติแม่นยำ 100%"
         )
-        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl3 = ctk.CTkLabel(c3, text=desc3, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left", wraplength=1040)
         lbl3.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_safeguards(self, parent):
@@ -3274,7 +3323,7 @@ class ManualDialog(ctk.CTkToplevel):
 
         for badge, color, title, desc in safeguards:
             c = self._create_card(scroll, badge, color, title)
-            lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+            lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left")
             lbl.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_columns(self, parent):
@@ -3295,7 +3344,7 @@ class ManualDialog(ctk.CTkToplevel):
             "• เริ่มแถวที่ 2 : แถวแรกที่เริ่มมีข้อมูลพนักงาน (ข้ามหัวตารางแถวที่ 1)\n\n"
             "💡 หากต้องการกลับไปใช้ค่าเริ่มต้น สามารถคลิกปุ่ม 'คืนค่ามาตรฐาน' บนหน้าต่างหลักได้ตลอดเวลา"
         )
-        lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+        lbl = ctk.CTkLabel(c, text=desc, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left")
         lbl.pack(anchor="w", padx=22, pady=(0, 18))
 
     def _build_tab_faq(self, parent):
@@ -3338,7 +3387,7 @@ class ManualDialog(ctk.CTkToplevel):
 
         for badge, color, q, a in faqs:
             c = self._create_card(scroll, badge, color, q)
-            lbl = ctk.CTkLabel(c, text=a, font=ctk.CTkFont(family=self.font_family, size=19), text_color="#1e293b", justify="left")
+            lbl = ctk.CTkLabel(c, text=a, font=ctk.CTkFont(family=self.font_family, size=18), text_color="#1e293b", justify="left")
             lbl.pack(anchor="w", padx=22, pady=(0, 18))
 
 
@@ -3375,11 +3424,12 @@ class PreviewDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.lift()
+        self.transient(self.parent)
         self.attributes("-topmost", True)
-        self.after_idle(lambda: self.attributes("-topmost", False))
-        self.grab_set()
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
@@ -3732,11 +3782,12 @@ class InspectorDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.lift()
+        self.transient(self.parent)
         self.attributes("-topmost", True)
-        self.after_idle(lambda: self.attributes("-topmost", False))
-        self.grab_set()
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
@@ -4032,11 +4083,12 @@ class AnalyticsDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.lift()
+        self.transient(self.parent)
         self.attributes("-topmost", True)
-        self.after_idle(lambda: self.attributes("-topmost", False))
-        self.grab_set()
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
@@ -4598,9 +4650,12 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.load_data()
-
-        self.grab_set()
+        self.transient(self.parent)
+        self.attributes("-topmost", True)
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
         # 1. Header
@@ -5003,7 +5058,7 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
-        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.2")
+        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.5")
         center_window(self, 1180, 860, parent)
         self.minsize(1040, 720)
 
@@ -5028,8 +5083,12 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         except Exception:
             pass
 
-        self.grab_set()
+        self.transient(self.parent)
+        self.attributes("-topmost", True)
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
         # 1. Header (Microsoft Fluent 2 Banner)
@@ -5596,11 +5655,12 @@ class UpdateDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.lift()
+        self.transient(self.parent)
         self.attributes("-topmost", True)
-        self.after_idle(lambda: self.attributes("-topmost", False))
-        self.grab_set()
+        self.lift()
         self.focus_force()
+        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
         # เริ่มตรวจสอบเวอร์ชันอัตโนมัติเมื่อเปิดหน้าต่าง
         self.after(300, self.start_check_update)
@@ -5780,7 +5840,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
         self.btn_download = ctk.CTkButton(
             btn_box,
-            text="⚡ อัปเดตทันที (ดาวน์โหลด & รีสตาร์ท)",
+            text="⚡ อัปเดตทันที (ดาวน์โหลด & ติดตั้ง)",
             font=ctk.CTkFont(family=self.font_family, size=14, weight="bold"),
             fg_color="#16a34a",
             hover_color="#15803d",
@@ -5791,6 +5851,21 @@ class UpdateDialog(ctk.CTkToplevel):
             command=self.start_download_and_install
         )
         self.btn_download.pack(side="left", padx=6)
+
+        self.btn_local = ctk.CTkButton(
+            btn_box,
+            text="📁 ติดตั้งจากไฟล์ในเครื่อง...",
+            font=ctk.CTkFont(family=self.font_family, size=13),
+            fg_color=("#F1F5F9", "#1E293B"),
+            hover_color=("#E2E8F0", "#334155"),
+            text_color=COLOR_TEXT_PRIMARY,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            height=42,
+            corner_radius=8,
+            command=self.choose_local_update_file
+        )
+        self.btn_local.pack(side="left", padx=6)
 
         self.btn_check = ctk.CTkButton(
             btn_box,
@@ -5906,15 +5981,96 @@ class UpdateDialog(ctk.CTkToplevel):
             else:
                 self.btn_download.configure(state="disabled")
 
+    def choose_local_update_file(self):
+        """ตัวเลือกติดตั้งจากไฟล์ในเครื่อง (.exe หรือ .zip) สำหรับกรณีออฟไลน์"""
+        filepath = filedialog.askopenfilename(
+            title="เลือกไฟล์อัปเดต LeaveAutomation (.exe หรือ .zip)",
+            filetypes=[("Leave Automation Update", "*.exe *.zip"), ("All Files", "*.*")]
+        )
+        if not filepath:
+            return
+
+        confirm = messagebox.askyesno(
+            "ยืนยันการติดตั้งไฟล์อัปเดต",
+            f"ไฟล์ที่เลือก:\n{os.path.basename(filepath)}\n\nระบบจะตรวจสอบความสมบูรณ์ สำรองข้อมูล และติดตั้งเวอร์ชันใหม่โดยอัตโนมัติ\nต้องการดำเนินการต่อหรือไม่?"
+        )
+        if not confirm:
+            return
+
+        self.btn_download.configure(state="disabled")
+        self.btn_check.configure(state="disabled")
+        if hasattr(self, 'btn_local'):
+            self.btn_local.configure(state="disabled")
+        self.btn_close.configure(state="disabled")
+        self.prog_bar.set(0.3)
+        self.lbl_progress.configure(text="🔍 [ขั้นตอน 2/6] กำลังตรวจสอบความสมบูรณ์ของไฟล์...")
+
+        threading.Thread(
+            target=self._local_install_worker,
+            args=(filepath,),
+            daemon=True
+        ).start()
+
+    def _local_install_worker(self, src_file):
+        """ติดตั้งไฟล์อัปเดตจากเครื่องคอมพิวเตอร์ตาม 6 ขั้นตอนสมบูรณ์แบบ"""
+        try:
+            is_frozen = getattr(sys, 'frozen', False)
+            if is_frozen:
+                current_exe = os.path.abspath(sys.executable)
+                exe_dir = os.path.dirname(current_exe)
+                exe_name = os.path.basename(current_exe)
+            else:
+                exe_dir = os.path.dirname(os.path.abspath(__file__))
+                exe_name = "LeaveAutomation.exe"
+                current_exe = os.path.join(exe_dir, exe_name)
+
+            target_new_exe = os.path.join(exe_dir, f"{exe_name}.new")
+            is_zip = src_file.lower().endswith(".zip")
+
+            # -------------------------------------------------------------
+            # ขั้นตอนที่ 2: ตรวจสอบความสมบูรณ์ของไฟล์ (Integrity Check)
+            # -------------------------------------------------------------
+            if is_zip:
+                def _m1(): self.lbl_progress.configure(text="📦 [ขั้นตอน 2/6] ตรวจสอบโครงสร้าง ZIP และแตกไฟล์...")
+                self.after(0, _m1)
+                ok, msg = extract_exe_from_zip(src_file, target_new_exe)
+                if not ok:
+                    raise Exception(f"ไฟล์ .zip ไม่สมบูรณ์: {msg}")
+            else:
+                def _m2(): self.lbl_progress.configure(text="🔍 [ขั้นตอน 2/6] ตรวจสอบ PE Signature และขนาดไฟล์...")
+                self.after(0, _m2)
+                ok, msg = verify_exe_integrity(src_file)
+                if not ok:
+                    raise Exception(f"ไฟล์ .exe ไม่สมบูรณ์: {msg}")
+                shutil.copy2(src_file, target_new_exe)
+
+            def _m_ok():
+                self.prog_bar.set(0.7)
+                self.lbl_progress.configure(text="✅ [ขั้นตอน 2/6] ตรวจสอบผ่านสมบูรณ์ 100% พร้อมติดตั้ง")
+            self.after(0, _m_ok)
+
+            self._dispatch_atomic_update(current_exe, target_new_exe, exe_dir, is_frozen)
+
+        except Exception as e:
+            self._handle_update_error(str(e))
+
     def start_download_and_install(self):
+        """ขั้นตอนที่ 1: ดาวน์โหลดไฟล์อัปเดตจาก GitHub Releases"""
         if not self.release_data or not self.release_data.get("asset_url"):
             messagebox.showwarning("แจ้งเตือน", "ไม่พบลิงก์ดาวน์โหลดสำหรับเวอร์ชันนี้")
             return
 
         tag = self.release_data.get("tag_name", "")
         confirm = messagebox.askyesno(
-            "ยืนยันการอัปเดต",
-            f"ระบบจะดาวน์โหลดเวอร์ชันใหม่ ({tag}) และรีสตาร์ทโปรแกรมโดยอัตโนมัติ\n\nต้องการดำเนินการต่อหรือไม่?"
+            "ยืนยันการอัปเดตอัตโนมัติ (6-Step Safe Auto-Update)",
+            f"ระบบจะดำเนินการอัปเดตเป็นเวอร์ชันใหม่ ({tag}) อย่างปลอดภัย:\n\n"
+            "1. ดาวน์โหลดไฟล์เวอร์ชันใหม่\n"
+            "2. ตรวจสอบความสมบูรณ์ของไฟล์ (Integrity Check)\n"
+            "3. บันทึกข้อมูลและปิดโปรแกรมเดิมอย่างถูกต้อง\n"
+            "4. สำรองไฟล์เดิม (.bak) และติดตั้งไฟล์ใหม่\n"
+            "5. เปิดโปรแกรมใหม่เพียง 1 ครั้งด้วย Clean Environment\n"
+            "6. ตรวจสอบความเสถียร (หากไม่สำเร็จจะ Rollback คืนค่าเดิมทันที)\n\n"
+            "ต้องการเริ่มดำเนินการทันทีหรือไม่?"
         )
         if not confirm:
             return
@@ -5923,9 +6079,11 @@ class UpdateDialog(ctk.CTkToplevel):
         self.is_cancelled = False
         self.btn_download.configure(state="disabled")
         self.btn_check.configure(state="disabled")
+        if hasattr(self, 'btn_local'):
+            self.btn_local.configure(state="disabled")
         self.btn_close.configure(state="disabled")
         self.prog_bar.set(0.0)
-        self.lbl_progress.configure(text="⏳ กำลังเตรียมการเชื่อมต่อดาวน์โหลด...")
+        self.lbl_progress.configure(text="⏳ [ขั้นตอน 1/6] กำลังเชื่อมต่อเพื่อดาวน์โหลดไฟล์อัปเดต...")
 
         asset_url = self.release_data.get("asset_url")
         asset_name = self.release_data.get("asset_name")
@@ -5953,13 +6111,16 @@ class UpdateDialog(ctk.CTkToplevel):
             if is_zip:
                 temp_download = os.path.join(exe_dir, "temp_update_download.zip")
             else:
-                temp_download = os.path.join(exe_dir, f"{exe_name}.new")
+                temp_download = os.path.join(exe_dir, f"{exe_name}.download.tmp")
 
             req = urllib.request.Request(
                 asset_url,
                 headers={"User-Agent": f"LeaveAutomation-Updater/{APP_VERSION}"}
             )
 
+            # -------------------------------------------------------------
+            # ขั้นตอนที่ 1: Download ไฟล์อัปเดต พร้อมแสดงเปอร์เซ็นต์สด
+            # -------------------------------------------------------------
             with urllib.request.urlopen(req, timeout=60) as resp:
                 actual_size = int(resp.headers.get("Content-Length", total_size or 0))
                 downloaded = 0
@@ -5982,7 +6143,7 @@ class UpdateDialog(ctk.CTkToplevel):
                         def _up(p=percent, d=mb_d, t=mb_t, fr=frac):
                             self.prog_bar.set(fr)
                             self.lbl_progress.configure(
-                                text=f"กำลังดาวน์โหลด: {d:.1f} MB / {t:.1f} MB ({p}%)"
+                                text=f"📥 [ขั้นตอน 1/6] กำลังดาวน์โหลด: {d:.1f} MB / {t:.1f} MB ({p}%)"
                             )
                         self.after(0, _up)
 
@@ -5994,112 +6155,101 @@ class UpdateDialog(ctk.CTkToplevel):
                     pass
                 return
 
+            # -------------------------------------------------------------
+            # ขั้นตอนที่ 2: ตรวจสอบความสมบูรณ์ของไฟล์ (Integrity Check)
+            # -------------------------------------------------------------
+            def _prog2():
+                self.prog_bar.set(0.8)
+                self.lbl_progress.configure(text="🔍 [ขั้นตอน 2/6] กำลังตรวจสอบความสมบูรณ์ของไฟล์ดาวน์โหลด...")
+            self.after(0, _prog2)
+
             target_new_exe = os.path.join(exe_dir, f"{exe_name}.new")
+
             if is_zip:
-                def _unzip_msg():
-                    self.lbl_progress.configure(text="กำลังแตกไฟล์เวอร์ชันใหม่...")
-                self.after(0, _unzip_msg)
-
-                with zipfile.ZipFile(temp_download, 'r') as zf:
-                    exe_inside = None
-                    for name in zf.namelist():
-                        if name.lower().endswith(".exe"):
-                            exe_inside = name
-                            break
-                    if not exe_inside:
-                        raise Exception("ไม่พบไฟล์ .exe ในไฟล์ .zip ที่ดาวน์โหลดมา")
-                    with zf.open(exe_inside) as src, open(target_new_exe, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                try:
-                    os.remove(temp_download)
-                except Exception:
-                    pass
-
-            # เตรียมการแทนที่และรันเวอร์ชันใหม่
-            if is_frozen:
-                def _prep_msg():
-                    self.prog_bar.set(1.0)
-                    self.lbl_progress.configure(text="กำลังติดตั้งและเริ่มโปรแกรมใหม่...")
-                self.after(0, _prep_msg)
-
-                bat_path = os.path.join(exe_dir, "updater.bat")
-                bat_content = f"""@echo off
-chcp 65001 >nul
-set _MEIPASS2=
-set _MEIPASS=
-set PYI_PARENT_PID=
-set PYTHONPATH=
-set PYTHONHOME=
-title อัปเดตโปรแกรม LeaveAutomation
-echo ========================================================
-echo    กำลังดำเนินการอัปเดต LeaveAutomation เป็นเวอร์ชันใหม่...
-echo    กรุณารอสักครู่ ห้ามปิดหน้าต่างนี้
-echo ========================================================
-timeout /t 3 /nobreak >nul
-:retry
-del "{current_exe}" 2>nul
-if exist "{current_exe}" (
-    timeout /t 1 /nobreak >nul
-    goto retry
-)
-move /y "{target_new_exe}" "{current_exe}" >nul
-if not exist "{current_exe}" (
-    echo [ERROR] ไม่สามารถย้ายไฟล์เวอร์ชันใหม่ได้
-    pause
-    exit /b 1
-)
-echo ติดตั้งเสร็จสิ้น กำลังเปิดโปรแกรม...
-set _MEIPASS2=
-set _MEIPASS=
-set PYI_PARENT_PID=
-set PYTHONPATH=
-set PYTHONHOME=
-timeout /t 1 /nobreak >nul
-start "" /D "{exe_dir}" "{current_exe}"
-del "%~f0"
-"""
-                with open(bat_path, "w", encoding="utf-8") as f:
-                    f.write(bat_content)
-
-                clean_env = os.environ.copy()
-                for pyi_var in ['_MEIPASS2', '_MEIPASS', 'PYI_PARENT_PID', 'PYTHONPATH', 'PYTHONHOME']:
-                    clean_env.pop(pyi_var, None)
-
-                subprocess.Popen(
-                    ["cmd.exe", "/c", bat_path],
-                    cwd=exe_dir,
-                    env=clean_env,
-                    creationflags=subprocess.CREATE_NEW_CONSOLE if hasattr(subprocess, 'CREATE_NEW_CONSOLE') else 0
-                )
-                self.after(500, self._exit_app)
+                ok, msg = extract_exe_from_zip(temp_download, target_new_exe)
+                if not ok:
+                    try: os.remove(temp_download)
+                    except Exception: pass
+                    raise Exception(f"ไฟล์ .zip ไม่สมบูรณ์หรือเสียหาย: {msg}")
+                try: os.remove(temp_download)
+                except Exception: pass
             else:
-                # โหมดพัฒนา (Python dev)
-                final_exe = os.path.join(exe_dir, "LeaveAutomation.exe")
-                if os.path.exists(final_exe):
-                    try:
-                        os.remove(final_exe)
-                    except Exception:
-                        pass
-                shutil.move(target_new_exe, final_exe)
+                ok, msg = verify_exe_integrity(temp_download)
+                if not ok:
+                    try: os.remove(temp_download)
+                    except Exception: pass
+                    raise Exception(f"ไฟล์ .exe ไม่สมบูรณ์: {msg}")
+                if os.path.exists(target_new_exe):
+                    try: os.remove(target_new_exe)
+                    except Exception: pass
+                shutil.move(temp_download, target_new_exe)
 
-                def _done_dev():
-                    self.prog_bar.set(1.0)
-                    self.lbl_progress.configure(text="✅ ดาวน์โหลดเสร็จสมบูรณ์!")
-                    self.btn_close.configure(state="normal")
-                    messagebox.showinfo(
-                        "อัปเดตสำเร็จ",
-                        f"ดาวน์โหลดไฟล์เวอร์ชันใหม่เรียบร้อยแล้ว:\n{final_exe}\n\n(เนื่องจากรันในโหมด Python Dev จึงไม่แทนที่ python.exe)"
-                    )
-                self.after(0, _done_dev)
+            def _prog2_done():
+                self.prog_bar.set(0.9)
+                self.lbl_progress.configure(text="✅ [ขั้นตอน 2/6] ตรวจสอบไฟล์สมบูรณ์ 100% (PE Valid)")
+            self.after(0, _prog2_done)
+
+            self._dispatch_atomic_update(current_exe, target_new_exe, exe_dir, is_frozen)
 
         except Exception as e:
-            def _err(err_str=str(e)):
-                self.lbl_progress.configure(text=f"❌ การดาวน์โหลดล้มเหลว: {err_str}", text_color="#ef4444")
-                self.btn_download.configure(state="normal")
-                self.btn_check.configure(state="normal")
+            self._handle_update_error(str(e))
+
+    def _dispatch_atomic_update(self, current_exe, target_new_exe, exe_dir, is_frozen):
+        """เตรียมการปิดโปรแกรมเดิม และส่งไม้ต่อให้ PowerShell สคริปต์ทำหน้าที่แทนที่และ Health Check"""
+        if is_frozen:
+            def _prep_msg():
+                self.prog_bar.set(1.0)
+                self.lbl_progress.configure(text="🚀 [ขั้นตอน 3-6] ปิดโปรแกรมและเริ่มการแทนที่ไฟล์แบบ Atomic...")
+            self.after(0, _prep_msg)
+
+            # บันทึกการตั้งค่าปัจจุบันก่อนปิด
+            try:
+                if hasattr(self.parent, 'save_current_settings'):
+                    self.parent.save_current_settings()
+            except Exception:
+                pass
+
+            old_pid = os.getpid()
+            ps_script_path = os.path.join(exe_dir, "updater.ps1")
+            build_powershell_updater_script(
+                current_exe=current_exe,
+                new_exe=target_new_exe,
+                old_pid=old_pid,
+                script_path=ps_script_path
+            )
+
+            execute_powershell_updater(ps_script_path, exe_dir)
+            self.after(600, self._exit_app)
+        else:
+            # โหมดพัฒนา (Python dev)
+            final_exe = os.path.join(exe_dir, "LeaveAutomation.exe")
+            if os.path.exists(final_exe):
+                try: os.remove(final_exe)
+                except Exception: pass
+            shutil.move(target_new_exe, final_exe)
+
+            def _done_dev():
+                self.prog_bar.set(1.0)
+                self.lbl_progress.configure(text="✅ ตรวจสอบและเตรียมไฟล์ใหม่เรียบร้อย!")
                 self.btn_close.configure(state="normal")
-                messagebox.showerror("ข้อผิดพลาดในการอัปเดต", f"เกิดข้อผิดพลาดระหว่างดาวน์โหลด:\n{err_str}")
-            self.after(0, _err)
+                if hasattr(self, 'btn_local'):
+                    self.btn_local.configure(state="normal")
+                messagebox.showinfo(
+                    "ตรวจสอบไฟล์สำเร็จ",
+                    f"ตรวจสอบความสมบูรณ์และจัดเตรียมไฟล์เรียบร้อยแล้ว:\n{final_exe}\n\n(เนื่องจากรันในโหมด Python Dev จึงไม่แทนที่ python.exe)"
+                )
+            self.after(0, _done_dev)
+
+    def _handle_update_error(self, err_str):
+        def _err():
+            self.lbl_progress.configure(text=f"❌ การอัปเดตล้มเหลว: {err_str}", text_color="#ef4444")
+            self.btn_download.configure(state="normal")
+            self.btn_check.configure(state="normal")
+            if hasattr(self, 'btn_local'):
+                self.btn_local.configure(state="normal")
+            self.btn_close.configure(state="normal")
+            messagebox.showerror("ข้อผิดพลาดในการอัปเดต", f"เกิดข้อผิดพลาดในการอัปเดต:\n{err_str}")
+        self.after(0, _err)
 
     def _exit_app(self):
         try:
@@ -6116,9 +6266,9 @@ del "%~f0"
 class ModernCustomTkinterApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("CNT STAFF TIME AUTOMATION - บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) [BY WERAWAT THAMRONGDULLAPARK]")
-        self.root.geometry("1280x880")
-        self.root.minsize(1080, 720)
+        self.root.title("CNT LEAVE AUTOMATION - บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) [BY WERAWAT THAMRONGDULLAPARK]")
+        self.root.geometry("1360x880")
+        self.root.minsize(1120, 700)
         
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
@@ -6136,17 +6286,19 @@ class ModernCustomTkinterApp:
 
         # ตัวแปรฟอนต์มาตรฐานสำหรับระบบ Senior-Friendly Dynamic Font Scaler (UI/UX Pro Max)
         # ใช้ Native True Vector Bold ป้องกัน GDI Synthetic Bolding ทับซ้อนหรือทำลายสระภาษาไทย
-        self.font_title = ctk.CTkFont(family=self.font_family_bold, size=35)
-        self.font_h2 = ctk.CTkFont(family=self.font_family_bold, size=24)
-        self.font_body = ctk.CTkFont(family=self.font_family, size=20)
-        self.font_btn = ctk.CTkFont(family=self.font_family_bold, size=20)
-        self.font_sm = ctk.CTkFont(family=self.font_family_bold, size=19)
-        self.font_cta = ctk.CTkFont(family=self.font_family_bold, size=24)
-        self.font_util = ctk.CTkFont(family=self.font_family_bold, size=17)
-        self.font_step_title = ctk.CTkFont(family=self.font_family_bold, size=19)
-        self.font_step_sub = ctk.CTkFont(family=self.font_family, size=17)
-        self.font_log_normal = ctk.CTkFont(family=self.font_family, size=18)
-        self.font_log_bold = ctk.CTkFont(family=self.font_family_bold, size=18)
+        self.font_title = ctk.CTkFont(family=self.font_family_bold, size=30)
+        self.font_h2 = ctk.CTkFont(family=self.font_family_bold, size=26)       # 26 pt: หัวข้อหลัก
+        self.font_btn = ctk.CTkFont(family=self.font_family_bold, size=22)      # 22 pt: หัวข้อรอง / ปุ่ม
+        self.font_cta = ctk.CTkFont(family=self.font_family_bold, size=22)      # 22 pt: ปุ่มหลัก
+        self.font_nav = ctk.CTkFont(family=self.font_family_bold, size=20)      # 20 pt: ปุ่มแถบนำทาง
+        self.font_body = ctk.CTkFont(family=self.font_family, size=18)          # 18 pt: คำอธิบาย / Radio
+        self.font_sub = ctk.CTkFont(family=self.font_family, size=18)           # 18 pt: คำอธิบาย
+        self.font_step_title = ctk.CTkFont(family=self.font_family_bold, size=20) # 20 pt: สเต็ป (+4 pt)
+        self.font_step_sub = ctk.CTkFont(family=self.font_family, size=18) # 18 pt (+4 pt)
+        self.font_sm = ctk.CTkFont(family=self.font_family, size=16)            # 16 pt: รายละเอียดเล็กน้อย
+        self.font_util = ctk.CTkFont(family=self.font_family_bold, size=16)
+        self.font_log_normal = ctk.CTkFont(family=self.font_family, size=16)
+        self.font_log_bold = ctk.CTkFont(family=self.font_family_bold, size=16)
 
         self.current_toast = None
         self.output_file = None
@@ -6162,20 +6314,25 @@ class ModernCustomTkinterApp:
                 pass
 
         # โหลดโลโก้บริษัท Christiani & Nielsen
-        self.logo_path = ensure_cnt_logo()
+        self.logo_path, self.logo_white_path = ensure_cnt_logo()
+        self.logo_img_light = None
+        self.logo_img_dark = None
         self.cnt_logo_img = None
         if self.logo_path and os.path.exists(self.logo_path):
             try:
                 from PIL import Image
-                logo_pil = Image.open(self.logo_path)
-                # รักษาอัตราส่วนของโลโก้ (107x78 -> height 40, width 55)
+                logo_pil_light = Image.open(self.logo_path)
+                logo_pil_dark = Image.open(self.logo_white_path) if (self.logo_white_path and os.path.exists(self.logo_white_path)) else logo_pil_light
+                self.logo_img_light = ctk.CTkImage(light_image=logo_pil_light, dark_image=logo_pil_light, size=(55, 40))
+                self.logo_img_dark = ctk.CTkImage(light_image=logo_pil_dark, dark_image=logo_pil_dark, size=(55, 40))
                 self.cnt_logo_img = ctk.CTkImage(
-                    light_image=logo_pil,
-                    dark_image=logo_pil,
+                    light_image=logo_pil_light,
+                    dark_image=logo_pil_dark,
                     size=(55, 40)
                 )
             except Exception:
                 self.cnt_logo_img = None
+
                 
         self.github_repo = DEFAULT_GITHUB_REPO
         self.setup_ui()
@@ -6202,7 +6359,6 @@ class ModernCustomTkinterApp:
         mapping = {"100%": 1.0, "115%": 1.15, "125%": 1.25}
         scale = mapping.get(val, 1.0)
         self._apply_font_scale(scale)
-        self._update_segmented_button_colors(self.seg_font, val)
         self.save_current_settings()
         self.show_toast(f"ปรับขนาดตัวอักษรเป็น {val}", "info")
 
@@ -6220,27 +6376,31 @@ class ModernCustomTkinterApp:
             pass
 
     def _update_seg_font_colors(self, current_val):
-        self._update_segmented_button_colors(self.seg_font, current_val)
+        pass
 
-    def _apply_font_scale(self, scale):
-        """คำนวณและอัปเดตขนาดตัวอักษรทุกตัวแปรฟอนต์แบบเรียลไทม์ (Senior-Friendly) พร้อมปรับความยาวข้อความไม่ให้ล้นกรอบ"""
-        self.font_scale = scale
-        self.font_title.configure(size=int(35 * scale))
-        self.font_h2.configure(size=int(24 * scale))
-        self.font_body.configure(size=int(20 * scale))
-        self.font_btn.configure(size=int(20 * scale))
-        self.font_sm.configure(size=int(19 * scale))
-        self.font_cta.configure(size=int(24 * scale))
-        if hasattr(self, 'font_util'):
-            self.font_util.configure(size=int(17 * scale))
+    def _apply_font_scale(self, scale=1.0):
+        """ขนาดตัวอักษรมาตรฐานเดี่ยวคงที่ตามสเปก Microsoft Word 100% (DB Airy Std Rounded)"""
+        self.font_scale = 1.0
+        self.font_title.configure(size=30)
+        self.font_h2.configure(size=26)          # ขนาด 26 pt ใช้กับหัวข้อหลัก
+        self.font_btn.configure(size=22)         # ขนาด 22 pt ใช้กับหัวข้อรอง / ปุ่ม
+        self.font_cta.configure(size=22)         # ขนาด 22 pt ใช้กับปุ่มหลัก
+        if hasattr(self, 'font_nav'):
+            self.font_nav.configure(size=20)     # ขนาด 20 pt ปุ่มนำทางด้านบน
+        self.font_body.configure(size=18)        # ขนาด 18 pt ใช้กับคำอธิบาย / Radio
+        if hasattr(self, 'font_sub'):
+            self.font_sub.configure(size=18)
         if hasattr(self, 'font_step_title'):
-            self.font_step_title.configure(size=int(19 * scale))
+            self.font_step_title.configure(size=20) # ขนาด 20 pt (+4 pt)
         if hasattr(self, 'font_step_sub'):
-            self.font_step_sub.configure(size=int(17 * scale))
+            self.font_step_sub.configure(size=18) # ขนาด 18 pt (+4 pt)
+        self.font_sm.configure(size=16)          # ขนาด 16 pt รายละเอียดเล็กน้อย
+        if hasattr(self, 'font_util'):
+            self.font_util.configure(size=16)
         if hasattr(self, 'font_log_normal'):
-            self.font_log_normal.configure(size=int(18 * scale))
+            self.font_log_normal.configure(size=16)
         if hasattr(self, 'font_log_bold'):
-            self.font_log_bold.configure(size=int(18 * scale))
+            self.font_log_bold.configure(size=16)
         try:
             self._refresh_file_ui()
         except Exception:
@@ -6368,9 +6528,11 @@ class ModernCustomTkinterApp:
         brand_box = ctk.CTkFrame(header_top, fg_color="transparent")
         brand_box.grid(row=0, column=0, sticky="w", padx=(18, 10), pady=6)
 
-        if self.cnt_logo_img:
-            lbl_logo = ctk.CTkLabel(brand_box, text="", image=self.cnt_logo_img, fg_color="transparent")
-            lbl_logo.pack(side="left", padx=(0, 10))
+        is_dark = (getattr(self, 'theme_mode', 'system') == 'dark')
+        curr_logo = self.logo_img_dark if (is_dark and self.logo_img_dark) else self.logo_img_light
+        if curr_logo or self.cnt_logo_img:
+            self.lbl_logo = ctk.CTkLabel(brand_box, text="", image=curr_logo or self.cnt_logo_img, fg_color="transparent")
+            self.lbl_logo.pack(side="left", padx=(0, 10))
 
         brand_text_box = ctk.CTkFrame(brand_box, fg_color="transparent")
         brand_text_box.pack(side="left")
@@ -6380,7 +6542,7 @@ class ModernCustomTkinterApp:
 
         lbl_app_title = ctk.CTkLabel(
             brand_title_row,
-            text="STAFF TIME",
+            text="LEAVE AUTOMATION",
             font=self.font_h2,
             text_color=self.color_text_primary
         )
@@ -6398,13 +6560,13 @@ class ModernCustomTkinterApp:
         )
         lbl_ver_badge.pack(side="left")
 
-        lbl_company = ctk.CTkLabel(
+        self.lbl_company = ctk.CTkLabel(
             brand_text_box,
             text="CHRISTIANI & NIELSEN (THAI) PCL.",
             font=ctk.CTkFont(family=self.font_family, size=15),
-            text_color=self.color_text_muted
+            text_color=("#475569", "#FFFFFF")
         )
-        lbl_company.pack(anchor="w", pady=(1, 0))
+        self.lbl_company.pack(anchor="w", pady=(1, 0))
 
         # 1.2 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
         utility_box = ctk.CTkFrame(header_top, fg_color="transparent")
@@ -6424,243 +6586,134 @@ class ModernCustomTkinterApp:
         )
         self.btn_update.pack(side="left", padx=(0, 6))
 
+                # สวิตช์สลับธีมแบบ Segmented Button มนเนียน ไร้กรอบเหลี่ยม ไม่แหว่ง (Apple / Fluent Design)
         self.seg_theme = ctk.CTkSegmentedButton(
             utility_box,
-            values=["ระบบ", "สว่าง", "มืด"],
-            variable=self.theme_mode_var,
-            command=self.on_theme_mode_changed,
-            font=self.font_util,
-            width=165,
-            height=38,
-            corner_radius=8,
-            selected_color=self.color_primary,
-            selected_hover_color=self.color_primary_hover,
-            unselected_color=("#E2E7EF", "#2D3542"),
-            unselected_hover_color=("#D1D9E6", "#3B4658"),
-            text_color=self.color_text_primary,
-            dynamic_resizing=False
+            values=["💻 ระบบ", "☀️ สว่าง", "🌙 มืด"],
+            font=ctk.CTkFont(family=self.font_family_bold, size=15, weight="bold"),
+            height=34,
+            corner_radius=17,
+            selected_color=("#FFFFFF", "#334155"),
+            selected_hover_color=("#F1F5F9", "#475569"),
+            unselected_color=("#E2E8F0", "#1E293B"),
+            unselected_hover_color=("#CBD5E1", "#334155"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self.on_theme_mode_changed
         )
-        self.seg_theme.pack(side="left", padx=(0, 6))
+        self.seg_theme.pack(side="left")
 
-        self.seg_font = ctk.CTkSegmentedButton(
-            utility_box,
-            values=["100%", "115%", "125%"],
-            variable=self.font_scale_var,
-            command=self.on_font_scale_changed,
-            font=self.font_util,
-            width=155,
-            height=38,
-            corner_radius=8,
-            selected_color=self.color_primary,
-            selected_hover_color=self.color_primary_hover,
-            unselected_color=("#E2E7EF", "#2D3542"),
-            unselected_hover_color=("#D1D9E6", "#3B4658"),
-            text_color=self.color_text_primary,
-            dynamic_resizing=False
-        )
-        self.seg_font.pack(side="left")
+        # (100% / 115% / 125% removed - single fixed Word 100% calibration)
 
-        # =============================================================
-        # TIER 2: แถบคำสั่งนำทางเต็มความกว้าง (Full-Width Navigation Command Bar)
-        # รับประกันว่าทุกปุ่มจะแสดงผลครบถ้วน 100% ไม่ถูกตัดตกหล่นหรือหายไปเมื่อย่อจอ
+                # =============================================================
+        # TIER 2: แถบนำทาง Bento Dock ระดับพรีเมียม (Floating Liquid Glass Dock)
         # =============================================================
         header_nav_bar = ctk.CTkFrame(
             self.root,
             corner_radius=0,
             fg_color=self.color_subtle_surface,
-            border_width=1,
-            border_color=self.color_border_subtle,
-            height=48
+            border_width=0,
+            height=46
         )
         header_nav_bar.grid(row=1, column=0, sticky="ew")
         header_nav_bar.grid_columnconfigure(0, weight=1)
 
-        nav_segmented = ctk.CTkFrame(
+        # Bento Dock Container (ทรง Glass Pill ลอยตัว สไตล์ Modern Bento)
+        nav_dock = ctk.CTkFrame(
             header_nav_bar,
-            fg_color="transparent"
+            fg_color=("#F1F5F9", "#111827"),
+            corner_radius=14,
+            border_width=1.5,
+            border_color=("#CBD5E1", "#1E293B"),
+            height=38
         )
-        nav_segmented.pack(expand=True, pady=4)
+        nav_dock.pack(expand=True, pady=4)
 
-        btn_manual = ctk.CTkButton(
-            nav_segmented,
-            text="📖 คู่มือการใช้งาน",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#DBEAFE", "#334155"),
-            text_color=self.color_text_primary,
-            height=38,
-            corner_radius=6,
-            command=self.open_manual
-        )
-        btn_manual.pack(side="left", padx=4)
+        nav_items = [
+            ("📖 คู่มือระบบ", "#2563EB", ("#EFF6FF", "#1E2B4C"), self.open_manual, "เปิดคู่มือการใช้งานระบบ บันทึกเวลาและการประมวลผลการลาอย่างละเอียด"),
+            ("📥 สแกนนิ้ว", "#4F46E5", ("#EEF2FF", "#22234B"), self.open_fingerprint_importer, "นำเข้าไฟล์สแกนลายนิ้วมือ (.csv / .xlsx) หลายไฟล์พร้อมกัน"),
+            ("📊 สถิติภาพรวม", "#0284C7", ("#F0F9FF", "#112D42"), self.open_analytics, "เปิดหน้าต่างวิเคราะห์สถิติภาพรวม การมาทำงานและประเภทการลา"),
+            ("⚠️ ตรวจเวลา", "#D97706", ("#FFFBEB", "#3B2807"), self.open_anomaly_dialog, "เปิดระบบวิเคราะห์เวลาผิดปกติ (ขาดสแกนขาเดียว / ไม่พบสแกนและไม่ลา)"),
+            ("🔍 ตรวจสอบรายคน", "#7C3AED", ("#FAF5FF", "#2D1754"), self.open_inspector, "เปิดระบบตรวจสอบประวัติเวลาทำงานและข้อมูลย้อนหลังรายบุคคล"),
+            ("☁️ ซิงค์ CNTIWEB", "#059669", ("#F0FDF4", "#0D3823"), self.open_cntiweb_sync_dialog, "ซิงค์ข้อมูลวันลาอนุมัติและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)"),
+            ("📋 ประวัติการทำงาน", "#475569", ("#F8FAFC", "#1E2530"), self.open_activity_history, "เปิดหน้าต่างบันทึกประวัติการทำงานของระบบ (Activity History Log)")
+        ]
 
-        btn_import_scan = ctk.CTkButton(
-            nav_segmented,
-            text="📥 นำเข้าสแกนนิ้ว",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#DBEAFE", "#334155"),
-            text_color=self.color_text_primary,
-            height=38,
-            corner_radius=6,
-            command=self.open_fingerprint_importer
-        )
-        btn_import_scan.pack(side="left", padx=4)
+        for text, text_col, hover_col, cmd, tip in nav_items:
+            btn = ctk.CTkButton(
+                nav_dock,
+                text=text,
+                font=ctk.CTkFont(family=self.font_family_bold, size=18, weight="bold"),
+                fg_color=("#FFFFFF", "#1E2530"),
+                hover_color=hover_col,
+                text_color=text_col,
+                border_width=1,
+                border_color=("#E2E8F0", "#334155"),
+                corner_radius=9,
+                height=36,
+                command=cmd
+            )
+            btn.pack(side="left", padx=3, pady=3)
+            add_tooltip(btn, tip)
 
-        btn_analytics = ctk.CTkButton(
-            nav_segmented,
-            text="📊 สถิติภาพรวม",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#DBEAFE", "#334155"),
-            text_color=self.color_text_primary,
-            height=38,
-            corner_radius=6,
-            command=self.open_analytics
-        )
-        btn_analytics.pack(side="left", padx=4)
-
-        btn_anomaly = ctk.CTkButton(
-            nav_segmented,
-            text="⚠️ ตรวจเวลาผิดปกติ",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#FEF3C7", "#3B2807"),
-            text_color=self.color_warning,
-            height=38,
-            corner_radius=6,
-            command=self.open_anomaly_dialog
-        )
-        btn_anomaly.pack(side="left", padx=4)
-
-        btn_inspector = ctk.CTkButton(
-            nav_segmented,
-            text="🔍 ตรวจสอบรายคน",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#DBEAFE", "#334155"),
-            text_color=self.color_text_primary,
-            height=38,
-            corner_radius=6,
-            command=self.open_inspector
-        )
-        btn_inspector.pack(side="left", padx=4)
-
-        btn_cntiweb = ctk.CTkButton(
-            nav_segmented,
-            text="☁️ ซิงค์ CNTIWEB",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#DCFCE7", "#14532D"),
-            text_color=self.color_emerald,
-            height=38,
-            corner_radius=6,
-            command=self.open_cntiweb_sync_dialog
-        )
-        btn_cntiweb.pack(side="left", padx=4)
-
-        btn_nav_history = ctk.CTkButton(
-            nav_segmented,
-            text="📋 ประวัติการทำงาน",
-            font=self.font_sm,
-            fg_color=self.color_card_bg,
-            hover_color=("#E2E8F0", "#384252"),
-            text_color=self.color_text_primary,
-            height=38,
-            corner_radius=6,
-            command=self.open_activity_history
-        )
-        btn_nav_history.pack(side="left", padx=4)
-
-        add_tooltip(btn_manual, "เปิดคู่มือการใช้งานระบบ บันทึกเวลาและการประมวลผลการลาอย่างละเอียด")
-        add_tooltip(btn_import_scan, "นำเข้าไฟล์สแกนลายนิ้วมือ (.csv / .xlsx) หลายไฟล์พร้อมกัน และกรอกเวลาลงชีทรายวันของไฟล์ STAFF TIME อัตโนมัติ")
-        add_tooltip(btn_analytics, "เปิดหน้าต่างวิเคราะห์สถิติภาพรวม การมาทำงานและประเภทการลาทั้งหมด")
-        add_tooltip(btn_anomaly, "เปิดระบบวิเคราะห์เวลาผิดปกติ (ขาดสแกนขาเดียว / ไม่พบสแกนและไม่ลา)")
-        add_tooltip(btn_inspector, "เปิดระบบตรวจสอบประวัติเวลาทำงานและข้อมูลย้อนหลังรายบุคคล")
-        add_tooltip(btn_cntiweb, "ซิงค์ข้อมูลวันลาอนุมัติและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
-        add_tooltip(btn_nav_history, "เปิดหน้าต่างบันทึกประวัติการทำงานของระบบ (Activity History Log)")
         add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดจาก GitHub")
         add_tooltip(self.seg_theme, "สลับโหมดการแสดงผล (ระบบ Windows • สว่าง Light • มืด Dark)")
-        add_tooltip(self.seg_font, "ปรับขนาดตัวอักษรทั้งโปรแกรม (100% ปกติ | 115% กลาง | 125% ใหญ่พิเศษเพื่อความสบายตา)")
-
+        
         # -------------------------------------------------------------
-        # 2. พื้นที่หลัก: Microsoft Fluent 2 Adaptive Bento Workspace
+        # 2. พื้นที่หลัก: Microsoft Fluent 2 Balanced Bento Workspace (ขนาดตัวหนังสือใหญ่เดิม คมชัด สบายตา)
         # -------------------------------------------------------------
         self.split_container = ctk.CTkFrame(self.root, fg_color=self.color_canvas, corner_radius=0)
-        self.split_container.grid(row=2, column=0, sticky="nsew")
-        self.split_container.grid_columnconfigure(0, weight=0, minsize=485)  # Left Source Files Hub
-        self.split_container.grid_columnconfigure(1, weight=1)               # Right Bento Interactive Stage
+        self.split_container.grid(row=2, column=0, sticky="nsew", padx=14, pady=(6, 4))
+        self.split_container.grid_columnconfigure(0, weight=1, uniform="bento_col")  # Col A: แฟ้มหลัก & Cloud Sync (ขนาดสมดุล 50%)
+        self.split_container.grid_columnconfigure(1, weight=1, uniform="bento_col")  # Col B: บันทึก & คอนฟิก & ปฏิบัติการ (ขนาดสมดุล 50%)
+        self.split_container.grid_columnconfigure(2, weight=0, minsize=185)          # Col C: ลำดับขั้นตอนกะทัดรัด (Compact 185px Stepper Rail)
         self.split_container.grid_rowconfigure(0, weight=1)
 
         # =============================================================
-        # 2A. แผงฝั่งซ้าย: SOURCE FILES & INTEGRATION HUB (Bento Hub)
+        # 2A. คอลัมน์ฝั่งซ้าย (COLUMN A): DROPZONE + ไฟล์หลัก STAFF TIME + CNTIWEB
         # =============================================================
-        self.left_scroll = ctk.CTkScrollableFrame(
-            self.split_container,
-            width=485,
-            corner_radius=0,
-            fg_color=self.color_canvas,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.left_scroll.grid(row=0, column=0, sticky="nsew", padx=0, pady=0)
-        self.left_scroll.grid_columnconfigure(0, weight=1)
+        self.col_left = ctk.CTkFrame(self.split_container, fg_color="transparent")
+        self.col_left.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=0)
+        self.col_left.grid_columnconfigure(0, weight=1)
 
-        # หัวข้อแผงซ้าย
-        left_hdr = ctk.CTkFrame(self.left_scroll, fg_color="transparent")
-        left_hdr.pack(fill="x", padx=14, pady=(12, 8))
-        lbl_src_title = ctk.CTkLabel(
-            left_hdr,
-            text="📁 แหล่งไฟล์และข้อมูลนำเข้า (Source Files)",
-            font=self.font_h2,
-            text_color=self.color_text_primary
-        )
-        lbl_src_title.pack(anchor="w")
-        lbl_src_hint = ctk.CTkLabel(
-            left_hdr,
-            text="รองรับการลากไฟล์มาวาง (Drag & Drop) และเชื่อมต่อคลาวด์ CNTIWEB",
-            font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color=self.color_text_muted
-        )
-        lbl_src_hint.pack(anchor="w", pady=(1, 0))
+
 
         # Hidden internal text entries for data binding & backward compatibility
-        self.txt_main = ctk.CTkEntry(self.left_scroll)
-        self.txt_appr = ctk.CTkEntry(self.left_scroll)
-        self.txt_att = ctk.CTkEntry(self.left_scroll)
+        self.txt_main = ctk.CTkEntry(self.col_left)
+        self.txt_appr = ctk.CTkEntry(self.col_left)
+        self.txt_att = ctk.CTkEntry(self.col_left)
 
-        # CARD 1: ไฟล์หลัก STAFF TIME (.xlsx, .xlsm) - Smart File Card
+        # CARD 1: 1. ไฟล์ STAFF TIME (.xlsx, .xlsm)
         self.card_file_main = SmartFileCard(
-            self.left_scroll,
-            title_label="1. แฟ้มหลัก STAFF TIME (.xlsx, .xlsm)",
+            self.col_left,
+            title_label="1. ไฟล์ STAFF TIME",
             file_type_badge="XLSX",
             badge_color="#2563EB",
             on_browse=self.browse_main,
             on_remove=self.clear_main
         )
-        self.card_file_main.pack(fill="x", padx=12, pady=(0, 10))
+        self.card_file_main.pack(fill="x", pady=(0, 8))
 
-        # CARD 2: CNTIWEB Cloud Sync Bento Card
+        # CARD 2: CNTIWEB Cloud Sync Bento Card (ขนาดตัวหนังสือใหญ่ 23 pt ตามสั่งเดิม)
         self.card_cloud_sync = ctk.CTkFrame(
-            self.left_scroll,
+            self.col_left,
             fg_color=("#F0FDF4", "#0D281E"),
             border_width=1.5,
             border_color=("#86EFAC", "#1E6545"),
             corner_radius=12
         )
-        self.card_cloud_sync.pack(fill="x", padx=12, pady=(0, 10))
+        self.card_cloud_sync.pack(fill="x", pady=(0, 8))
 
         cloud_head = ctk.CTkFrame(self.card_cloud_sync, fg_color="transparent")
-        cloud_head.pack(fill="x", padx=14, pady=(10, 2))
+        cloud_head.pack(fill="x", padx=14, pady=(8, 2))
 
         lbl_cloud_badge = ctk.CTkLabel(
             cloud_head,
-            text="☁️ CLOUD SYNC",
-            font=self.font_sm,
+            text="☁️ CNTIWEB",
+            font=ctk.CTkFont(family=self.font_family_bold, size=16),
             fg_color=("#DCFCE7", "#14532D"),
             text_color=self.color_emerald,
             corner_radius=6,
-            height=24,
+            height=26,
             padx=8
         )
         lbl_cloud_badge.pack(side="left", padx=(0, 8))
@@ -6668,82 +6721,204 @@ class ModernCustomTkinterApp:
         lbl_cloud_title = ctk.CTkLabel(
             cloud_head,
             text="ระบบซิงค์ข้อมูลตรงจาก CNTIWEB",
-            font=self.font_btn,
+            font=ctk.CTkFont(family=self.font_family_bold, size=23),
             text_color=self.color_text_primary
         )
         lbl_cloud_title.pack(side="left")
 
         lbl_cloud_sub = ctk.CTkLabel(
             self.card_cloud_sync,
-            text="ดึงวันลาอนุมัติและใบแจ้งเวลาจากระบบบริษัทโดยตรง ไม่ต้องดาวน์โหลดไฟล์ Excel เอง",
-            font=ctk.CTkFont(family=self.font_family, size=12),
+            text="ดึงวันลาอนุมัติและใบแจ้งเวลาจากระบบคลาวด์อัตโนมัติ ไม่ต้องโหลด Excel",
+            font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=self.color_text_muted,
             anchor="w"
         )
-        lbl_cloud_sub.pack(anchor="w", padx=14, pady=(0, 8))
+        lbl_cloud_sub.pack(anchor="w", padx=14, pady=(2, 6))
 
         btn_cloud_sync = ctk.CTkButton(
             self.card_cloud_sync,
-            text="⚡ เชื่อมต่อและดึงข้อมูลจาก CNTIWEB (1-Click Sync)",
-            font=self.font_btn,
+            text="⚡ 1-Click Sync จาก CNTIWEB",
+            font=ctk.CTkFont(family=self.font_family_bold, size=23),
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
-            height=42,
+            height=40,
             corner_radius=8,
             command=self.open_cntiweb_sync_dialog
         )
-        btn_cloud_sync.pack(fill="x", padx=14, pady=(0, 10))
+        btn_cloud_sync.pack(fill="x", padx=14, pady=(0, 8))
         add_tooltip(btn_cloud_sync, "คลิกเพื่อเปิดหน้าต่างซิงค์ข้อมูลวันลาและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
 
-        # CARD 3: ข้อมูลวันลาอนุมัติ (CNTIWEB) - Smart File Card
+        # =============================================================
+        # 2B. คอลัมน์ฝั่งขวา (COLUMN B): วันลา/ใบแจ้งย่อซ่อน + SAVE MODE + ACTION
+        # =============================================================
+        self.col_right = ctk.CTkFrame(self.split_container, fg_color="transparent")
+        self.col_right.grid(row=0, column=1, sticky="nsew", padx=6, pady=0)
+        self.col_right.grid_columnconfigure(0, weight=1)
+
+        # กรอบ 2 & 3: ข้อมูลวันลาอนุมัติ และ ใบแจ้งเวลา (ย่อซ่อนได้ตามคำสั่งผู้ใช้)
+        self.frame_inputs_collapse = ctk.CTkFrame(
+            self.col_right,
+            fg_color=self.color_card_bg,
+            border_width=1,
+            border_color=self.color_border,
+            corner_radius=12
+        )
+        self.frame_inputs_collapse.pack(fill="x", pady=(0, 8))
+
+        self.inputs_expanded = False
+
+        self.btn_toggle_inputs = ctk.CTkButton(
+            self.frame_inputs_collapse,
+            text="📂 [+] นำเข้าไฟล์ Excel สำรอง (วันลาอนุมัติ / ใบแจ้งเวลา)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=17, weight="bold"),
+            fg_color=("#F1F5F9", "#1E2530"),
+            hover_color=("#E2E8F0", "#334155"),
+            text_color=self.color_primary,
+            anchor="w",
+            height=38,
+            corner_radius=8,
+            command=self.toggle_manual_inputs
+        )
+        self.btn_toggle_inputs.pack(fill="x", padx=6, pady=4)
+        add_tooltip(self.btn_toggle_inputs, "คลิกเพื่อเปิด/ปิด แผงเลือกไฟล์วันลาอนุมัติและใบแจ้งเวลาทำงานแบบเดิม (กรณีไม่ได้ซิงค์ผ่าน CNTIWEB)")
+
+        self.frame_inputs_body = ctk.CTkFrame(self.frame_inputs_collapse, fg_color="transparent")
+
         self.card_file_appr = SmartFileCard(
-            self.left_scroll,
-            title_label="2. ข้อมูลวันลาอนุมัติ (CNTIWEB)",
+            self.frame_inputs_body,
+            title_label="2. ข้อมูลวันลาอนุมัติ",
             file_type_badge="LEAVE",
             badge_color="#D97706",
             on_browse=self.browse_appr,
             on_remove=self.clear_appr
         )
-        self.card_file_appr.pack(fill="x", padx=12, pady=(0, 10))
+        self.card_file_appr.pack(fill="x", padx=6, pady=(0, 6))
 
-        # CARD 4: ใบแจ้งเวลาทำงาน / ลืมสแกน (ถ้ามี) - Smart File Card
         self.card_file_att = SmartFileCard(
-            self.left_scroll,
-            title_label="3. ใบแจ้งเวลาทำงาน / ลืมสแกน (ถ้ามี)",
+            self.frame_inputs_body,
+            title_label="3. ใบแจ้งเวลา / ลืมสแกน",
             file_type_badge="ATT",
             badge_color="#10B981",
             on_browse=self.browse_att,
             on_remove=self.clear_att
         )
-        self.card_file_att.pack(fill="x", padx=12, pady=(0, 10))
+        self.card_file_att.pack(fill="x", padx=6, pady=(0, 6))
 
-        # CARD 5: การกำหนดตำแหน่งคอลัมน์ (Collapsible Column Configuration Bento Card)
-        self.card_cols = ctk.CTkFrame(
-            self.left_scroll,
+        # SAVE MODE BENTO CARD (ขนาดตัวหนังสือใหญ่เดิม self.font_h2, self.font_body)
+        self.card_save_mode = ctk.CTkFrame(
+            self.col_right,
             corner_radius=12,
             fg_color=self.color_card_bg,
             border_width=1,
             border_color=self.color_border
         )
-        self.card_cols.pack(fill="x", padx=12, pady=(0, 12))
+        self.card_save_mode.pack(fill="x", pady=(0, 8))
+
+        sm_hdr = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
+        sm_hdr.pack(fill="x", padx=12, pady=(8, 2))
+
+        lbl_sm_t = ctk.CTkLabel(
+            sm_hdr,
+            text="💾 โหมดการบันทึกผลลัพธ์ (Save Mode)",
+            font=self.font_h2,
+            text_color=self.color_text_primary
+        )
+        lbl_sm_t.pack(side="left")
+
+        self.save_mode_var = tk.StringVar(value="new_file")
+
+        sm_opt_box = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
+        sm_opt_box.pack(fill="x", padx=12, pady=(2, 4))
+
+        r_sm1 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกเป็นไฟล์ใหม่ (_updated_วันที่ - แนะนำและปลอดภัยสูงสุด)",
+            variable=self.save_mode_var,
+            value="new_file",
+            font=self.font_body,
+            radiobutton_width=18,
+            radiobutton_height=18,
+            fg_color=self.color_primary,
+            text_color=self.color_text_primary,
+            command=self.on_save_mode_selected
+        )
+        r_sm1.pack(anchor="w", pady=2)
+
+        r_sm2 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกทับไฟล์เดิม พร้อมสร้าง Backup (_backup อัตโนมัติ)",
+            variable=self.save_mode_var,
+            value="overwrite",
+            font=self.font_body,
+            radiobutton_width=18,
+            radiobutton_height=18,
+            fg_color=self.color_primary,
+            text_color=self.color_text_primary,
+            command=self.on_save_mode_selected
+        )
+        r_sm2.pack(anchor="w", pady=2)
+
+        r_sm3 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup - มีระบบ Safe Staging)",
+            variable=self.save_mode_var,
+            value="overwrite_no_backup",
+            font=self.font_body,
+            radiobutton_width=18,
+            radiobutton_height=18,
+            fg_color="#DC2626",
+            text_color=("#991B1B", "#FCA5A5"),
+            command=self.on_save_mode_selected
+        )
+        r_sm3.pack(anchor="w", pady=2)
+
+        # Destination Path Preview (ขนาด 18 pt ชัดเจน)
+        dest_box = ctk.CTkFrame(
+            self.card_save_mode,
+            fg_color=self.color_subtle_surface,
+            corner_radius=8,
+            border_width=1,
+            border_color=self.color_border
+        )
+        dest_box.pack(fill="x", padx=12, pady=(2, 8))
+
+        self.lbl_save_dest_preview = ctk.CTkLabel(
+            dest_box,
+            text="ปลายทาง: รอเลือกไฟล์หลัก STAFF TIME...",
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            text_color=self.color_text_muted,
+            justify="left",
+            anchor="w"
+        )
+        self.lbl_save_dest_preview.pack(fill="x", padx=8, pady=4)
+
+        # CARD: การกำหนดตำแหน่งคอลัมน์ (Collapsible Column Configuration)
+        self.card_cols = ctk.CTkFrame(
+            self.col_right,
+            corner_radius=12,
+            fg_color=self.color_card_bg,
+            border_width=1,
+            border_color=self.color_border
+        )
+        self.card_cols.pack(fill="x", pady=(0, 8))
 
         self.cols_expanded = False
 
         self.btn_toggle_cols = ctk.CTkButton(
             self.card_cols,
             text="⚙️ [+] กำหนดตำแหน่งคอลัมน์ (A–Q, แถว 2)",
-            font=self.font_sm,
+            font=ctk.CTkFont(family=self.font_family, size=15),
             fg_color="#F0F2F6",
             hover_color="#E2E8F0",
             text_color=self.color_primary,
             border_width=1,
             border_color=self.color_border,
             anchor="w",
-            height=42,
+            height=36,
             corner_radius=8,
             command=self.toggle_column_settings
         )
-        self.btn_toggle_cols.pack(fill="x", padx=10, pady=8)
+        self.btn_toggle_cols.pack(fill="x", padx=8, pady=4)
         add_tooltip(self.btn_toggle_cols, "คลิกเพื่อเปิด/ปิด การตั้งค่าตำแหน่งคอลัมน์และแถวเริ่มต้น (มาตรฐาน: A, B, E, G, L, M, Q, แถว 2)")
 
         self.frame_cols_body = ctk.CTkFrame(self.card_cols, fg_color="transparent")
@@ -6754,65 +6929,65 @@ class ModernCustomTkinterApp:
             font=self.font_util,
             text_color=self.color_text_muted
         )
-        lbl_cols_hint.pack(anchor="w", padx=10, pady=(0, 6))
+        lbl_cols_hint.pack(anchor="w", padx=8, pady=(0, 4))
 
         col_inputs_frame = ctk.CTkFrame(self.frame_cols_body, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
-        col_inputs_frame.pack(fill="x", padx=6, pady=(0, 8))
+        col_inputs_frame.pack(fill="x", padx=6, pady=(0, 6))
         for col_i in range(4):
             col_inputs_frame.grid_columnconfigure(col_i, weight=1)
 
         # แถว 1: รหัส, ชื่อ, สแกนดิบ, ประเภทลา
         lbl_c_emp = ctk.CTkLabel(col_inputs_frame, text="รหัส", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_emp.grid(row=0, column=0, pady=(6, 1))
-        self.entry_col_emp = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_emp.grid(row=0, column=0, pady=(4, 1))
+        self.entry_col_emp = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_emp.insert(0, "A")
-        self.entry_col_emp.grid(row=1, column=0, pady=(0, 6))
+        self.entry_col_emp.grid(row=1, column=0, pady=(0, 4))
 
         lbl_c_name = ctk.CTkLabel(col_inputs_frame, text="ชื่อ", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_name.grid(row=0, column=1, pady=(6, 1))
-        self.entry_col_name = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_name.grid(row=0, column=1, pady=(4, 1))
+        self.entry_col_name = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_name.insert(0, "B")
-        self.entry_col_name.grid(row=1, column=1, pady=(0, 6))
+        self.entry_col_name.grid(row=1, column=1, pady=(0, 4))
 
         lbl_c_scan = ctk.CTkLabel(col_inputs_frame, text="สแกน", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_scan.grid(row=0, column=2, pady=(6, 1))
-        self.entry_col_scan = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_scan.grid(row=0, column=2, pady=(4, 1))
+        self.entry_col_scan = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_scan.insert(0, "E")
-        self.entry_col_scan.grid(row=1, column=2, pady=(0, 6))
+        self.entry_col_scan.grid(row=1, column=2, pady=(0, 4))
 
         lbl_c_leave = ctk.CTkLabel(col_inputs_frame, text="วันลา", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_leave.grid(row=0, column=3, pady=(6, 1))
-        self.entry_col_leave = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_leave.grid(row=0, column=3, pady=(4, 1))
+        self.entry_col_leave = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_leave.insert(0, "G")
-        self.entry_col_leave.grid(row=1, column=3, pady=(0, 6))
+        self.entry_col_leave.grid(row=1, column=3, pady=(0, 4))
 
         # แถว 2: เข้า, ออก, โค้ด, เริ่มแถว
         lbl_c_in = ctk.CTkLabel(col_inputs_frame, text="เวลาเข้า", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_in.grid(row=2, column=0, pady=(4, 1))
-        self.entry_col_in = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_in.grid(row=2, column=0, pady=(2, 1))
+        self.entry_col_in = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_in.insert(0, "L")
-        self.entry_col_in.grid(row=3, column=0, pady=(0, 6))
+        self.entry_col_in.grid(row=3, column=0, pady=(0, 4))
 
         lbl_c_out = ctk.CTkLabel(col_inputs_frame, text="เวลาออก", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_out.grid(row=2, column=1, pady=(4, 1))
-        self.entry_col_out = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_out.grid(row=2, column=1, pady=(2, 1))
+        self.entry_col_out = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_out.insert(0, "M")
-        self.entry_col_out.grid(row=3, column=1, pady=(0, 6))
+        self.entry_col_out.grid(row=3, column=1, pady=(0, 4))
 
         lbl_c_code = ctk.CTkLabel(col_inputs_frame, text="รหัสย่อ", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_code.grid(row=2, column=2, pady=(4, 1))
-        self.entry_col_code = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_code.grid(row=2, column=2, pady=(2, 1))
+        self.entry_col_code = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_col_code.insert(0, "Q")
-        self.entry_col_code.grid(row=3, column=2, pady=(0, 6))
+        self.entry_col_code.grid(row=3, column=2, pady=(0, 4))
 
         lbl_c_row = ctk.CTkLabel(col_inputs_frame, text="แถวเริ่ม", font=self.font_util, text_color=self.color_text_primary)
-        lbl_c_row.grid(row=2, column=3, pady=(4, 1))
-        self.entry_start_row = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=58, height=38, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
+        lbl_c_row.grid(row=2, column=3, pady=(2, 1))
+        self.entry_start_row = ctk.CTkEntry(col_inputs_frame, font=self.font_btn, width=54, height=34, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary, justify="center")
         self.entry_start_row.insert(0, "2")
-        self.entry_start_row.grid(row=3, column=3, pady=(0, 6))
+        self.entry_start_row.grid(row=3, column=3, pady=(0, 4))
 
         col_btn_box = ctk.CTkFrame(self.frame_cols_body, fg_color="transparent")
-        col_btn_box.pack(fill="x", padx=6, pady=(0, 6))
+        col_btn_box.pack(fill="x", padx=6, pady=(0, 4))
 
         btn_save_cols = ctk.CTkButton(
             col_btn_box,
@@ -6821,7 +6996,7 @@ class ModernCustomTkinterApp:
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
             text_color="#FFFFFF",
-            height=38,
+            height=34,
             corner_radius=6,
             command=self.save_column_settings_explicit
         )
@@ -6836,7 +7011,7 @@ class ModernCustomTkinterApp:
             text_color=self.color_primary,
             border_width=1,
             border_color=self.color_border,
-            height=38,
+            height=34,
             corner_radius=6,
             command=self.reset_column_defaults
         )
@@ -6850,373 +7025,227 @@ class ModernCustomTkinterApp:
 
         # GitHub Repo Setting Box
         repo_bar = ctk.CTkFrame(self.frame_cols_body, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
-        repo_bar.pack(fill="x", padx=6, pady=(4, 8))
+        repo_bar.pack(fill="x", padx=6, pady=(4, 6))
         lbl_repo = ctk.CTkLabel(repo_bar, text="GitHub Repo:", font=self.font_util, text_color=self.color_text_primary)
-        lbl_repo.pack(side="left", padx=(8, 4), pady=4)
-        self.entry_github_repo = ctk.CTkEntry(repo_bar, font=self.font_sm, height=36, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
+        lbl_repo.pack(side="left", padx=(8, 4), pady=2)
+        self.entry_github_repo = ctk.CTkEntry(repo_bar, font=self.font_sm, height=32, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
         self.entry_github_repo.insert(0, self.github_repo)
-        self.entry_github_repo.pack(side="left", fill="x", expand=True, padx=4, pady=4)
-        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=36, width=64, corner_radius=6, command=self.save_github_repo_from_entry)
-        btn_save_repo.pack(side="left", padx=(0, 6), pady=4)
+        self.entry_github_repo.pack(side="left", fill="x", expand=True, padx=4, pady=2)
+        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=32, width=58, corner_radius=6, command=self.save_github_repo_from_entry)
+        btn_save_repo.pack(side="left", padx=(0, 6), pady=2)
 
-        # =============================================================
-        # 2B. แผงฝั่งขวา: BENTO WORKSPACE & ACTION STAGE (ไร้ Developer Console)
-        # =============================================================
-        right_stage = ctk.CTkFrame(self.split_container, fg_color=self.color_canvas, corner_radius=0)
-        right_stage.grid(row=0, column=1, sticky="nsew", padx=16, pady=12)
-        right_stage.grid_columnconfigure(0, weight=1)
-        right_stage.grid_rowconfigure(0, weight=0) # Stepper
-        right_stage.grid_rowconfigure(1, weight=0) # Save Mode Card
-        right_stage.grid_rowconfigure(2, weight=1) # Pre-Check Center Card
-        right_stage.grid_rowconfigure(3, weight=0) # Action Center Bar
-
-        # -------------------------------------------------------------
-        # STEPPER CARD (Minimal Segmented Stepper)
-        # -------------------------------------------------------------
-        self.stepper_frame = ctk.CTkFrame(
-            right_stage,
-            corner_radius=12,
-            fg_color=self.color_card_bg,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.stepper_frame.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        self.stepper_frame.grid_columnconfigure(0, weight=1)
-
-        st_header = ctk.CTkFrame(self.stepper_frame, fg_color="transparent")
-        st_header.pack(fill="x", padx=14, pady=(10, 4))
-        st_header.grid_columnconfigure(0, weight=1)
-
-        lbl_st_title = ctk.CTkLabel(
-            st_header,
-            text="ลำดับขั้นตอนการทำงาน (Workflow Stepper)",
-            font=self.font_btn,
-            text_color=self.color_text_primary
-        )
-        lbl_st_title.grid(row=0, column=0, sticky="w")
-
-        self.lbl_progress_status = ctk.CTkLabel(
-            st_header,
-            text="⚪ สถานะ: พร้อมเริ่มงาน (0%)",
-            font=self.font_sm,
-            text_color=self.color_text_muted
-        )
-        self.lbl_progress_status.grid(row=0, column=1, sticky="e")
-
-        self.progress_bar = ctk.CTkProgressBar(
-            self.stepper_frame,
-            height=8,
-            corner_radius=4,
-            progress_color=self.color_emerald,
-            fg_color=("#E5E7EB", "#2D3542")
-        )
-        self.progress_bar.set(0.0)
-        self.progress_bar.pack(fill="x", padx=14, pady=(2, 8))
-
-        st_cards_box = ctk.CTkFrame(self.stepper_frame, fg_color="transparent")
-        st_cards_box.pack(fill="x", padx=10, pady=(0, 10))
-        for st_col in range(6):
-            st_cards_box.grid_columnconfigure(st_col, weight=1)
-
-        self.step_cards = {}
-        self.step_labels = {}
-        self.step_sublabels = {}
-
-        steps_def = [
-            (1, "1. แฟ้มหลัก", "STAFF TIME"),
-            (2, "2. ข้อมูลนำเข้า", "วันลา/ใบแจ้ง"),
-            (3, "3. คอลัมน์", "A, B, E, G..."),
-            (4, "4. โหมดบันทึก", "สร้างใหม่"),
-            (5, "5. Pre-Check", "พรีวิวตรวจ"),
-            (6, "6. ประมวลผล", "บันทึกเวลา")
-        ]
-
-        for num, title, subtitle in steps_def:
-            card = ctk.CTkFrame(
-                st_cards_box,
-                fg_color=("#F3F5F9", "#222731"),
-                corner_radius=8,
-                border_width=1,
-                border_color=("#E2E7EF", "#384252"),
-                height=54
-            )
-            card.grid(row=0, column=num - 1, padx=3, pady=2, sticky="ew")
-            card.grid_columnconfigure(0, weight=1)
-
-            lbl_t = ctk.CTkLabel(card, text=title, font=self.font_step_title, text_color=self.color_text_primary, anchor="w")
-            lbl_t.grid(row=0, column=0, padx=8, pady=(4, 0), sticky="w")
-
-            lbl_sub = ctk.CTkLabel(card, text="○ รอระบุ", font=self.font_step_sub, text_color=self.color_text_secondary, anchor="w")
-            lbl_sub.grid(row=1, column=0, padx=8, pady=(0, 4), sticky="w")
-
-            self.step_cards[num] = card
-            self.step_labels[num] = lbl_t
-            self.step_sublabels[num] = lbl_sub
-
-        # -------------------------------------------------------------
-        # SAVE MODE BENTO CARD (ตัวเลือกการบันทึก + Path Preview)
-        # -------------------------------------------------------------
-        self.card_save_mode = ctk.CTkFrame(
-            right_stage,
-            corner_radius=12,
-            fg_color=self.color_card_bg,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.card_save_mode.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-        self.card_save_mode.grid_columnconfigure(0, weight=1)
-
-        sm_hdr = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
-        sm_hdr.pack(fill="x", padx=14, pady=(8, 2))
-
-        lbl_sm_t = ctk.CTkLabel(
-            sm_hdr,
-            text="💾 โหมดการบันทึกผลลัพธ์ (Save Mode)",
-            font=self.font_btn,
-            text_color=self.color_text_primary
-        )
-        lbl_sm_t.pack(side="left")
-
-        self.save_mode_var = tk.StringVar(value="new_file")
-
-        sm_opt_box = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
-        sm_opt_box.pack(fill="x", padx=14, pady=(2, 4))
-
-        r_sm1 = ctk.CTkRadioButton(
-            sm_opt_box,
-            text="บันทึกเป็นไฟล์ใหม่ (_updated_วันที่ - แนะนำและปลอดภัยสูงสุด)",
-            variable=self.save_mode_var,
-            value="new_file",
-            font=self.font_body,
-            radiobutton_width=20,
-            radiobutton_height=20,
-            fg_color=self.color_primary,
-            text_color=self.color_text_primary,
-            command=self.on_save_mode_selected
-        )
-        r_sm1.pack(anchor="w", pady=2)
-
-        r_sm2 = ctk.CTkRadioButton(
-            sm_opt_box,
-            text="บันทึกทับไฟล์เดิม พร้อมสร้าง Backup (_backup อัตโนมัติ)",
-            variable=self.save_mode_var,
-            value="overwrite",
-            font=self.font_body,
-            radiobutton_width=20,
-            radiobutton_height=20,
-            fg_color=self.color_primary,
-            text_color=self.color_text_primary,
-            command=self.on_save_mode_selected
-        )
-        r_sm2.pack(anchor="w", pady=2)
-
-        r_sm3 = ctk.CTkRadioButton(
-            sm_opt_box,
-            text="บันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup - มีระบบ Safe Staging)",
-            variable=self.save_mode_var,
-            value="overwrite_no_backup",
-            font=self.font_body,
-            radiobutton_width=20,
-            radiobutton_height=20,
-            fg_color="#DC2626",
-            text_color=("#991B1B", "#FCA5A5"),
-            command=self.on_save_mode_selected
-        )
-        r_sm3.pack(anchor="w", pady=2)
-
-        # Destination Path Preview
-        dest_box = ctk.CTkFrame(
-            self.card_save_mode,
-            fg_color=self.color_subtle_surface,
-            corner_radius=8,
-            border_width=1,
-            border_color=self.color_border
-        )
-        dest_box.pack(fill="x", padx=14, pady=(4, 10))
-
-        self.lbl_save_dest_preview = ctk.CTkLabel(
-            dest_box,
-            text="ปลายทาง: รอเลือกไฟล์หลัก STAFF TIME...",
-            font=ctk.CTkFont(family=self.font_family, size=13),
-            text_color=self.color_text_muted,
-            justify="left",
-            anchor="w"
-        )
-        self.lbl_save_dest_preview.pack(fill="x", padx=10, pady=6)
-
-        # -------------------------------------------------------------
-        # PRE-CHECK CENTER BENTO CARD (ศูนย์ตรวจสอบความพร้อมแบบเรียลไทม์)
-        # -------------------------------------------------------------
-        self.card_precheck_center = ctk.CTkFrame(
-            right_stage,
-            corner_radius=12,
-            fg_color=self.color_card_bg,
-            border_width=1,
-            border_color=self.color_border
-        )
-        self.card_precheck_center.grid(row=2, column=0, sticky="nsew", pady=(0, 10))
-        self.card_precheck_center.grid_columnconfigure(0, weight=1)
-
-        pc_hdr = ctk.CTkFrame(self.card_precheck_center, fg_color="transparent")
-        pc_hdr.pack(fill="x", padx=14, pady=(10, 4))
-
-        lbl_pc_t = ctk.CTkLabel(
-            pc_hdr,
-            text="🛡️ ศูนย์ตรวจสอบความพร้อมก่อนประมวลผล (Pre-Check Center)",
-            font=self.font_btn,
-            text_color=self.color_text_primary
-        )
-        lbl_pc_t.pack(side="left")
-
-        chk_box = ctk.CTkFrame(self.card_precheck_center, fg_color="transparent")
-        chk_box.pack(fill="both", expand=True, padx=14, pady=(2, 8))
-
-        # Check item 1: แฟ้มหลัก STAFF TIME
-        self.row_pc_main = ctk.CTkFrame(chk_box, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
-        self.row_pc_main.pack(fill="x", pady=4)
-        self.lbl_precheck_main = ctk.CTkLabel(
-            self.row_pc_main,
-            text="○ รอระบุแฟ้มหลัก STAFF TIME (.xlsx, .xlsm)",
-            font=self.font_body,
-            text_color=self.color_text_muted,
-            anchor="w"
-        )
-        self.lbl_precheck_main.pack(fill="x", padx=12, pady=10)
-
-        # Check item 2: ข้อมูลนำเข้า
-        self.row_pc_input = ctk.CTkFrame(chk_box, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
-        self.row_pc_input.pack(fill="x", pady=4)
-        self.lbl_precheck_input = ctk.CTkLabel(
-            self.row_pc_input,
-            text="○ รอเลือกข้อมูลนำเข้า (วันลาอนุมัติ หรือ ใบแจ้งเวลา)",
-            font=self.font_body,
-            text_color=self.color_text_muted,
-            anchor="w"
-        )
-        self.lbl_precheck_input.pack(fill="x", padx=12, pady=10)
-
-        # Check item 3: ความพร้อมโดยรวม
-        self.row_pc_ready = ctk.CTkFrame(chk_box, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
-        self.row_pc_ready.pack(fill="x", pady=4)
-        self.lbl_precheck_ready = ctk.CTkLabel(
-            self.row_pc_ready,
-            text="⚪ รอความพร้อมของแหล่งข้อมูลนำเข้า",
-            font=self.font_body,
-            text_color=self.color_text_muted,
-            anchor="w"
-        )
-        self.lbl_precheck_ready.pack(fill="x", padx=12, pady=10)
-
-        # -------------------------------------------------------------
-        # ACTION CENTER BAR (ศูนย์ปฏิบัติการหลัก + ปุ่มประวัติการทำงาน)
-        # -------------------------------------------------------------
+        # ACTION CENTER BENTO (ศูนย์ปฏิบัติการหลักแบบโมเดิร์นเบนโตะ ขนาดตัวหนังสือใหญ่เดิม)
         self.card_actions = ctk.CTkFrame(
-            right_stage,
+            self.col_right,
             corner_radius=12,
             fg_color=self.color_card_bg,
             border_width=1,
             border_color=self.color_border
         )
-        self.card_actions.grid(row=3, column=0, sticky="ew")
-        self.card_actions.grid_columnconfigure(0, weight=1)
+        self.card_actions.pack(fill="x", pady=(0, 6))
 
-        act_top = ctk.CTkFrame(self.card_actions, fg_color="transparent")
-        act_top.pack(fill="x", padx=14, pady=(8, 2))
-        act_top.grid_columnconfigure(0, weight=1)
+        # Row 1: Status & Log Ticker (แยกแถวเดี่ยว ไม่เบียดกับปุ่ม ขนาด 16 pt)
+        hint_box = ctk.CTkFrame(
+            self.card_actions,
+            fg_color=self.color_subtle_surface,
+            corner_radius=7,
+            height=30
+        )
+        hint_box.pack(fill="x", padx=10, pady=(8, 4))
 
         self.lbl_act_hint = ctk.CTkLabel(
-            act_top,
-            text="📌 ระบบพร้อมทำงาน • แนะนำให้กด Pre-Check ก่อนบันทึกจริง",
+            hint_box,
+            text="📌 ระบบพร้อมทำงาน • แนะนำให้กด Pre-Check Preview",
             font=self.font_sm,
             text_color=self.color_text_muted,
             anchor="w"
         )
-        self.lbl_act_hint.grid(row=0, column=0, sticky="w")
+        self.lbl_act_hint.pack(side="left", padx=8, fill="x", expand=True)
 
-        # Utility Buttons
-        act_util = ctk.CTkFrame(act_top, fg_color="transparent")
-        act_util.grid(row=0, column=1, sticky="e")
+        # Row 2: 3 Quick Utility Bento Pills (ขนาด 17 pt ชัดเจน)
+        util_box = ctk.CTkFrame(self.card_actions, fg_color="transparent")
+        util_box.pack(fill="x", padx=10, pady=(2, 6))
+        util_box.grid_columnconfigure(0, weight=1)
+        util_box.grid_columnconfigure(1, weight=1)
+        util_box.grid_columnconfigure(2, weight=1)
 
         self.btn_activity_history = ctk.CTkButton(
-            act_util,
-            text="📋 ประวัติการทำงาน",
-            font=self.font_sm,
-            fg_color=("#E2E8F0", "#2D3542"),
-            hover_color=("#CBD5E1", "#3B4758"),
+            util_box,
+            text="📋 ประวัติ",
+            font=ctk.CTkFont(family=self.font_family_bold, size=17, weight="bold"),
+            fg_color=("#F1F5F9", "#2D3542"),
+            hover_color=("#E2E8F0", "#3B4758"),
             text_color=self.color_text_primary,
+            border_width=1,
+            border_color=self.color_border,
             height=34,
-            corner_radius=6,
+            corner_radius=7,
             command=self.open_activity_history
         )
-        self.btn_activity_history.pack(side="left", padx=(0, 6))
+        self.btn_activity_history.grid(row=0, column=0, sticky="ew", padx=(0, 3))
         add_tooltip(self.btn_activity_history, "เปิดหน้าต่างบันทึกประวัติการทำงานของระบบ (Activity History Log)")
 
         self.btn_open_report = ctk.CTkButton(
-            act_util,
+            util_box,
             text="📄 รายงานตรวจสอบ",
-            font=self.font_sm,
-            fg_color=self.color_emerald,
-            hover_color=self.color_emerald_hover,
-            text_color="#FFFFFF",
+            font=ctk.CTkFont(family=self.font_family_bold, size=17, weight="bold"),
+            fg_color=("#F1F5F9", "#2D3542"),
+            hover_color=("#DCFCE7", "#1E6545"),
+            text_color=self.color_emerald,
+            border_width=1,
+            border_color=self.color_border,
             height=34,
-            corner_radius=6,
+            corner_radius=7,
             state="disabled",
             command=self.open_audit_report
         )
-        self.btn_open_report.pack(side="left", padx=(0, 6))
+        self.btn_open_report.grid(row=0, column=1, sticky="ew", padx=3)
         add_tooltip(self.btn_open_report, "เปิดไฟล์รายงานตรวจสอบ (Audit Report) สรุปรายการทั้งหมดที่อัปเดต")
 
         self.btn_open_folder = ctk.CTkButton(
-            act_util,
+            util_box,
             text="📁 โฟลเดอร์",
-            font=self.font_sm,
-            fg_color=self.color_primary,
-            hover_color=self.color_primary_hover,
-            text_color="#FFFFFF",
+            font=ctk.CTkFont(family=self.font_family_bold, size=17, weight="bold"),
+            fg_color=("#F1F5F9", "#2D3542"),
+            hover_color=("#EFF6FF", "#1E3A8A"),
+            text_color=self.color_primary,
+            border_width=1,
+            border_color=self.color_border,
             height=34,
-            corner_radius=6,
+            corner_radius=7,
             state="disabled",
             command=self.open_result_folder
         )
-        self.btn_open_folder.pack(side="left")
+        self.btn_open_folder.grid(row=0, column=2, sticky="ew", padx=(3, 0))
         add_tooltip(self.btn_open_folder, "เปิดโฟลเดอร์ที่เก็บไฟล์ผลลัพธ์ใน File Explorer")
 
-        # Action Buttons Row
-        act_buttons = ctk.CTkFrame(self.card_actions, fg_color="transparent")
-        act_buttons.pack(fill="x", padx=14, pady=(6, 12))
-        act_buttons.grid_columnconfigure(0, weight=1)
-        act_buttons.grid_columnconfigure(1, weight=1)
+        # Row 3: 2 Primary Action Execution CTAs (ขนาดใหญ่ 22 pt คมชัดเต็มตา)
+        act_box = ctk.CTkFrame(self.card_actions, fg_color="transparent")
+        act_box.pack(fill="x", padx=10, pady=(2, 8))
+        act_box.grid_columnconfigure(0, weight=1)
+        act_box.grid_columnconfigure(1, weight=1)
 
         self.btn_preview = ctk.CTkButton(
-            act_buttons,
+            act_box,
             text="👁️ Pre-Check Preview",
             font=self.font_btn,
-            fg_color="#F0F2F6",
-            hover_color="#E2E8F0",
+            fg_color=("#EFF6FF", "#1E2B4C"),
+            hover_color=("#DBEAFE", "#2563EB"),
             text_color=self.color_primary,
             border_width=1.5,
-            border_color=self.color_border,
-            height=50,
+            border_color=("#93C5FD", "#2563EB"),
+            height=48,
             corner_radius=10,
             command=self.open_preview
         )
-        self.btn_preview.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.btn_preview.grid(row=0, column=0, sticky="ew", padx=(0, 4))
         add_tooltip(self.btn_preview, "จำลองการประมวลผลเพื่อตรวจสอบรายการแก้ไขทุกจุดแบบละเอียดก่อนบันทึกลงไฟล์จริง")
 
         self.btn_process = ctk.CTkButton(
-            act_buttons,
+            act_box,
             text="▶ เริ่มประมวลผลทันที",
             font=self.font_cta,
             fg_color=self.color_emerald,
             hover_color=self.color_emerald_hover,
             text_color="#FFFFFF",
-            height=50,
+            height=48,
             corner_radius=10,
             command=self.start_processing_thread
         )
-        self.btn_process.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        self.btn_process.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         add_tooltip(self.btn_process, "เริ่มประมวลผล นำข้อมูลการลาและเวลาทำงานมาบันทึกลงไฟล์ STAFF TIME ทันที")
 
+        # Compatibility dummy labels
+        self.lbl_precheck_main = ctk.CTkLabel(self.col_right)
+        self.lbl_precheck_input = ctk.CTkLabel(self.col_right)
+        self.lbl_precheck_ready = ctk.CTkLabel(self.col_right)
+
+        # =============================================================
+        # 2C. คอลัมน์ขวาสุด (COLUMN C): ลำดับขั้นตอนแนวตั้ง (Bento Stepper Rail 185px ตัวหนังสือใหญ่เดิม 20pt/18pt)
+        # =============================================================
+        self.stepper_rail = ctk.CTkFrame(
+            self.split_container,
+            width=185,
+            corner_radius=12,
+            fg_color=self.color_card_bg,
+            border_width=1,
+            border_color=self.color_border
+        )
+        self.stepper_rail.grid(row=0, column=2, sticky="nsew", padx=(6, 0), pady=0)
+        self.stepper_rail.pack_propagate(False)
+
+        st_hdr = ctk.CTkFrame(self.stepper_rail, fg_color="transparent")
+        st_hdr.pack(fill="x", padx=10, pady=(10, 2))
+
+        lbl_rail_t = ctk.CTkLabel(
+            st_hdr,
+            text="📌 ขั้นตอนทำงาน",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18, weight="bold"),
+            text_color=self.color_text_primary
+        )
+        lbl_rail_t.pack(anchor="w")
+
+        lbl_rail_sub = ctk.CTkLabel(
+            st_hdr,
+            text="Workflow Stepper",
+            font=ctk.CTkFont(family=self.font_family, size=13),
+            text_color=self.color_text_muted
+        )
+        lbl_rail_sub.pack(anchor="w")
+
+        self.lbl_progress_status = ctk.CTkLabel(
+            self.stepper_rail,
+            text="⚪ รอเริ่มงาน (0%)",
+            font=self.font_sm,
+            text_color=self.color_text_muted
+        )
+        self.lbl_progress_status.pack(anchor="w", padx=10, pady=(2, 2))
+
+        self.progress_bar = ctk.CTkProgressBar(
+            self.stepper_rail,
+            height=6,
+            corner_radius=3,
+            progress_color=self.color_emerald,
+            fg_color=("#E5E7EB", "#2D3542")
+        )
+        self.progress_bar.set(0.0)
+        self.progress_bar.pack(fill="x", padx=10, pady=(2, 6))
+
+        # Vertical Step Cards (ขนาดใหญ่เดิม 20 pt bold และ 18 pt ชัดเจน)
+        self.step_cards = {}
+        self.step_labels = {}
+        self.step_sublabels = {}
+
+        steps_def = [
+            (1, "① แฟ้มหลัก", "STAFF TIME"),
+            (2, "② ข้อมูลนำเข้า", "วันลา/ใบแจ้ง"),
+            (3, "③ กำหนดคอลัมน์", "ผัง A–Q"),
+            (4, "④ โหมดบันทึก", "สร้างใหม่"),
+            (5, "⑤ Pre-Check", "พรีวิวตรวจ"),
+            (6, "⑥ ประมวลผล", "บันทึกเวลา")
+        ]
+
+        for num, title, subtitle in steps_def:
+            card = ctk.CTkFrame(
+                self.stepper_rail,
+                fg_color=("#F3F5F9", "#222731"),
+                corner_radius=8,
+                border_width=1,
+                border_color=("#E2E7EF", "#384252"),
+                height=48
+            )
+            card.pack(fill="x", padx=6, pady=3)
+            card.pack_propagate(False)
+
+            lbl_t = ctk.CTkLabel(card, text=title, font=self.font_step_title, text_color=self.color_text_primary, anchor="w")
+            lbl_t.pack(anchor="w", padx=8, pady=(2, 0))
+
+            lbl_sub = ctk.CTkLabel(card, text=f"○ {subtitle}", font=self.font_step_sub, text_color=self.color_text_secondary, anchor="w")
+            lbl_sub.pack(anchor="w", padx=8, pady=(0, 2))
+
+            self.step_cards[num] = card
+            self.step_labels[num] = lbl_t
+            self.step_sublabels[num] = lbl_sub
         # -------------------------------------------------------------
         # 3. แถบล่างสุดแสดงเครดิตผู้พัฒนาและเบอร์ติดต่อ (Slim macOS Light Footer Bar)
         # -------------------------------------------------------------
@@ -7228,7 +7257,7 @@ class ModernCustomTkinterApp:
         lbl_footer_left = ctk.CTkLabel(
             footer_bar,
             text="CNT STAFF TIME AUTOMATION SUITE 2026  •  CHRISTIANI & NIELSEN (THAI) PCL.  •  BY WERAWAT THAMRONGDULLAPARK",
-            font=ctk.CTkFont(family=self.font_family, size=13),
+            font=ctk.CTkFont(family=self.font_family, size=14),
             text_color="#8E8E93"
         )
         lbl_footer_left.grid(row=0, column=0, sticky="w", padx=16, pady=4)
@@ -7417,17 +7446,50 @@ class ModernCustomTkinterApp:
             self._apply_adaptive_layout(mode)
 
     def _apply_adaptive_layout(self, mode):
-        if not hasattr(self, 'left_scroll'):
+        if not hasattr(self, 'split_container'):
             return
         try:
-            if mode == "compact":
-                self.left_scroll.configure(width=420)
-            elif mode == "wide":
-                self.left_scroll.configure(width=530)
-            else:
-                self.left_scroll.configure(width=485)
+            if hasattr(self, 'stepper_rail'):
+                if mode == "compact":
+                    self.stepper_rail.configure(width=220)
+                    self.split_container.grid_columnconfigure(1, minsize=220)
+                else:
+                    self.stepper_rail.configure(width=250)
+                    self.split_container.grid_columnconfigure(1, minsize=250)
+            self.split_container.grid_columnconfigure(0, weight=1)
         except Exception:
             pass
+
+    def _analyze_and_show_main_file(self, filepath):
+        """วิเคราะห์ข้อมูลโครงสร้างจากไฟล์ Excel (รอบการทำงาน, สายได้ 5 นาที, โครงการ, ชีท)"""
+        try:
+            from cntiweb_sync import extract_project_info_from_staff_time
+            info = extract_project_info_from_staff_time(filepath)
+            proj_name = info.get('project_name', '')
+            dept = info.get('dept_code', '')
+            s_date = info.get('start_date', '')
+            e_date = info.get('end_date', '')
+            cycle_str = f"{s_date} ถึง {e_date}" if (s_date and e_date) else ""
+            work_rule_desc = info.get('work_rule_desc', '')
+
+            sheet_cnt = info.get('sheet_count', 0)
+            if not sheet_cnt:
+                import openpyxl
+                wb = openpyxl.load_workbook(filepath, read_only=True)
+                sheet_cnt = sum(1 for s in wb.sheetnames if re.match(r'^\d{1,2}[\.\-]\d{1,2}[\.\-]\d{2,4}$', s.strip()))
+                wb.close()
+
+            if hasattr(self, 'card_file_main') and hasattr(self.card_file_main, 'show_analysis'):
+                self.card_file_main.show_analysis(
+                    project_name=proj_name,
+                    dept_code=dept,
+                    cycle_str=cycle_str,
+                    sheet_count=sheet_cnt,
+                    work_rule_desc=work_rule_desc
+                )
+        except Exception:
+            if hasattr(self, 'card_file_main') and hasattr(self.card_file_main, 'show_analysis'):
+                self.card_file_main.show_analysis()
 
     def _refresh_file_ui(self):
         """อัปเดตการแสดงผล Smart File Cards, Pre-Check Center และ Workflow Stepper ตามสถานะไฟล์จริง"""
@@ -7435,6 +7497,7 @@ class ModernCustomTkinterApp:
         main_p = self.txt_main.get().strip() if hasattr(self, 'txt_main') else ""
         if main_p and os.path.exists(main_p):
             self.card_file_main.set_file(main_p, "พร้อมประมวลผล")
+            self._analyze_and_show_main_file(main_p)
         else:
             self.card_file_main.clear_file()
 
@@ -7602,8 +7665,8 @@ class ModernCustomTkinterApp:
         # โหลดค่าโหมดธีมที่บันทึกไว้
         theme_val = settings.get("theme_mode", "light")
         if theme_val in ["system", "light", "dark"]:
-            mapping_disp = {"system": "ระบบ", "light": "สว่าง", "dark": "มืด"}
-            self.theme_mode_var.set(mapping_disp.get(theme_val, "สว่าง"))
+            mapping_disp = {"system": "💻 ระบบ", "light": "☀️ สว่าง", "dark": "🌙 มืด"}
+            self.theme_mode_var.set(mapping_disp.get(theme_val, "☀️ สว่าง"))
             self.set_theme_mode(theme_val, save=False)
 
         self.github_repo = settings.get("github_repo", DEFAULT_GITHUB_REPO)
@@ -7633,19 +7696,17 @@ class ModernCustomTkinterApp:
         save_app_settings(data)
 
     def on_theme_mode_changed(self, val):
-        """จัดการเมื่อผู้ใช้เปลี่ยนโหมดธีม [ระบบ | สว่าง | มืด]"""
-        mapping = {"ระบบ": "system", "สว่าง": "light", "มืด": "dark"}
+        """จัดการเมื่อผู้ใช้เปลี่ยนโหมดธีม [💻 ระบบ | ☀️ สว่าง | 🌙 มืด]"""
+        mapping = {"💻 ระบบ": "system", "☀️ สว่าง": "light", "🌙 มืด": "dark", "ระบบ": "system", "สว่าง": "light", "มืด": "dark"}
         mode = mapping.get(val, "system")
         self.set_theme_mode(mode, save=True)
-        self._update_segmented_button_colors(self.seg_theme, val)
-        self._update_segmented_button_colors(self.seg_font, self.font_scale_var.get())
         self.show_toast(f"สลับโหมดการแสดงผลเป็น: {val}", "info")
 
     def set_theme_mode(self, mode, save=True):
         """เปลี่ยนโหมดการแสดงผลของโปรแกรม และอัปเดต Native Title Bar ของ Windows 11"""
         self.theme_mode = mode
-        mapping_disp = {"system": "ระบบ", "light": "สว่าง", "dark": "มืด"}
-        disp = mapping_disp.get(mode, "ระบบ")
+        mapping_disp = {"system": "💻 ระบบ", "light": "☀️ สว่าง", "dark": "🌙 มืด"}
+        disp = mapping_disp.get(mode, "💻 ระบบ")
         if hasattr(self, 'theme_mode_var'):
             self.theme_mode_var.set(disp)
         if hasattr(self, 'seg_theme'):
@@ -7668,6 +7729,22 @@ class ModernCustomTkinterApp:
 
     def _refresh_theme_ui(self):
         """รีเฟรชการแสดงผลของ Terminal Textbox และ Stepper หลังสลับธีม"""
+        is_dark = (ctk.get_appearance_mode().lower() == "dark")
+        if hasattr(self, 'lbl_logo'):
+            try:
+                if is_dark and hasattr(self, 'logo_img_dark') and self.logo_img_dark:
+                    self.lbl_logo.configure(image=self.logo_img_dark)
+                elif hasattr(self, 'logo_img_light') and self.logo_img_light:
+                    self.lbl_logo.configure(image=self.logo_img_light)
+                elif self.cnt_logo_img:
+                    self.lbl_logo.configure(image=self.cnt_logo_img)
+            except Exception:
+                pass
+        if hasattr(self, 'lbl_company'):
+            try:
+                self.lbl_company.configure(text_color="#FFFFFF" if is_dark else "#475569")
+            except Exception:
+                pass
         try:
             is_dark = (ctk.get_appearance_mode().lower() == "dark")
             tb = self.txt_log._textbox
@@ -7686,8 +7763,10 @@ class ModernCustomTkinterApp:
             pass
 
         try:
-            self._update_segmented_button_colors(self.seg_theme, self.theme_mode_var.get())
-            self._update_segmented_button_colors(self.seg_font, self.font_scale_var.get())
+            if hasattr(self, 'seg_theme'):
+                mapping_disp = {"system": "💻 ระบบ", "light": "☀️ สว่าง", "dark": "🌙 มืด"}
+                disp = mapping_disp.get(getattr(self, 'theme_mode', 'system'), "💻 ระบบ")
+                self.seg_theme.set(disp)
         except Exception:
             pass
 
@@ -7853,7 +7932,19 @@ class ModernCustomTkinterApp:
         ManualDialog(self.root, self.icon_path)
 
     def open_fingerprint_importer(self):
-        """เปิดหน้าต่างนำเข้าเวลาสแกนนิ้วอัตโนมัติ (Batch Fingerprint Importer)"""
+        """เปิดหน้าต่างนำเข้าเวลาสแกนนิ้วอัตโนมัติ (Batch Fingerprint Importer) ไม่ให้หน้าต่างซ่อนด้านหลัง"""
+        if hasattr(self, 'fingerprint_dialog') and self.fingerprint_dialog and self.fingerprint_dialog.winfo_exists():
+            try:
+                if self.fingerprint_dialog.state() == "iconic":
+                    self.fingerprint_dialog.deiconify()
+            except Exception:
+                pass
+            self.fingerprint_dialog.attributes("-topmost", True)
+            self.fingerprint_dialog.lift()
+            self.fingerprint_dialog.focus_force()
+            self.root.after(150, lambda: self.fingerprint_dialog.attributes("-topmost", False) if (hasattr(self, 'fingerprint_dialog') and self.fingerprint_dialog and self.fingerprint_dialog.winfo_exists()) else None)
+            return
+
         main_file = self.txt_main.get().strip()
         col_cfg = self.get_column_config()
 
@@ -7870,7 +7961,7 @@ class ModernCustomTkinterApp:
                 self.update_stepper(1, True)
                 self.on_file_changed()
 
-        FingerprintImportDialog(
+        self.fingerprint_dialog = FingerprintImportDialog(
             parent=self.root,
             main_file=main_file if (main_file and os.path.exists(main_file)) else None,
             col_config=col_cfg,
@@ -7879,29 +7970,47 @@ class ModernCustomTkinterApp:
         )
 
     def open_cntiweb_sync_dialog(self):
-        """เปิดหน้าต่างระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync)"""
-        main_file = self.txt_main.get().strip()
-        
-        def _on_sync_done(leave_p, att_p):
-            self.log("=" * 68, "SUCCESS")
-            self.log("☁️ ซิงค์ข้อมูลจากระบบ CNTIWEB เสร็จสมบูรณ์!", "SUCCESS")
-            if leave_p:
-                self.log(f"  • ไฟล์วันลาอนุมัติ: {os.path.basename(leave_p)}", "SUCCESS")
-            if att_p:
-                self.log(f"  • ไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(att_p)}", "SUCCESS")
-            self.log("  • สถานะ: ข้อมูลถูกนำเข้าและพร้อมประมวลผลทันที", "SUCCESS")
-            self.log("=" * 68, "SUCCESS")
-            self.show_toast("ซิงค์ข้อมูล CNTIWEB สำเร็จครบถ้วน!", "success")
-            self.update_workflow_stepper()
-            self._refresh_file_ui()
+        """เปิดหน้าต่างระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync) ป้องกันการเปิดซ้ำ บัคค้าง และดึงหน้าต่างขึ้นมาด้านหน้าเสมอ"""
+        try:
+            if hasattr(self, 'cntiweb_dialog') and self.cntiweb_dialog and self.cntiweb_dialog.winfo_exists():
+                try:
+                    if self.cntiweb_dialog.state() == "iconic":
+                        self.cntiweb_dialog.deiconify()
+                except Exception:
+                    pass
+                self.cntiweb_dialog.attributes("-topmost", True)
+                self.cntiweb_dialog.lift()
+                self.cntiweb_dialog.focus_force()
+                self.root.after(150, lambda: self.cntiweb_dialog.attributes("-topmost", False) if (hasattr(self, 'cntiweb_dialog') and self.cntiweb_dialog and self.cntiweb_dialog.winfo_exists()) else None)
+                return
+
+            main_file = self.txt_main.get().strip() if hasattr(self, 'txt_main') else None
             
-        CNTIWEBSyncDialog(
-            parent=self.root,
-            app=self,
-            main_file=main_file if (main_file and os.path.exists(main_file)) else None,
-            icon_path=self.icon_path,
-            on_success_callback=_on_sync_done
-        )
+            def _on_sync_done(leave_p, att_p):
+                self.log("=" * 68, "SUCCESS")
+                self.log("⚡ ซิงค์ข้อมูลจากระบบคลาวด์ CNTIWEB เสร็จสมบูรณ์แล้ว!", "SUCCESS")
+                if leave_p:
+                    self.log(f"  ✓ บันทึกไฟล์วันลาอนุมัติ: {os.path.basename(leave_p)}", "SUCCESS")
+                if att_p:
+                    self.log(f"  ✓ บันทึกไฟล์ใบแจ้งเวลาทำงาน: {os.path.basename(att_p)}", "SUCCESS")
+                self.log("  ✓ สถานะ: ข้อมูลนำเข้าครบถ้วน พร้อมประมวลผลทันที", "SUCCESS")
+                self.log("=" * 68, "SUCCESS")
+                self.show_toast("ซิงค์ข้อมูลจาก CNTIWEB สำเร็จเรียบร้อย!", "success")
+                self.update_workflow_stepper()
+                self._refresh_file_ui()
+                
+            self.cntiweb_dialog = CNTIWEBSyncDialog(
+                parent=self.root,
+                app=self,
+                main_file=main_file if (main_file and os.path.exists(main_file)) else None,
+                icon_path=self.icon_path,
+                on_success_callback=_on_sync_done
+            )
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.log(f"เกิดข้อผิดพลาดในการเปิดระบบซิงค์ CNTIWEB: {e}", "ERROR")
+            messagebox.showerror("เกิดข้อผิดพลาด", f"ไม่สามารถเปิดหน้าต่างซิงค์ CNTIWEB ได้:\n{e}")
 
     def open_inspector(self):
         main_file = self.txt_main.get().strip()
@@ -7916,6 +8025,18 @@ class ModernCustomTkinterApp:
         InspectorDialog(self.root, main_file, appr_file, att_file, col_cfg, self.icon_path)
 
     def open_analytics(self):
+        if hasattr(self, 'analytics_dialog') and self.analytics_dialog and self.analytics_dialog.winfo_exists():
+            try:
+                if self.analytics_dialog.state() == "iconic":
+                    self.analytics_dialog.deiconify()
+            except Exception:
+                pass
+            self.analytics_dialog.attributes("-topmost", True)
+            self.analytics_dialog.lift()
+            self.analytics_dialog.focus_force()
+            self.root.after(150, lambda: self.analytics_dialog.attributes("-topmost", False) if (hasattr(self, 'analytics_dialog') and self.analytics_dialog and self.analytics_dialog.winfo_exists()) else None)
+            return
+
         main_file = self.txt_main.get().strip()
         appr_file = self.txt_appr.get().strip()
         att_file = self.txt_att.get().strip()
@@ -7925,7 +8046,7 @@ class ModernCustomTkinterApp:
             messagebox.showerror("แจ้งเตือน", "กรุณาเลือกไฟล์ STAFF TIME (.xlsx) ให้ถูกต้องก่อนดูสถิติภาพรวม")
             return
 
-        AnalyticsDialog(self.root, main_file, appr_file, att_file, col_cfg, self.icon_path)
+        self.analytics_dialog = AnalyticsDialog(self.root, main_file, appr_file, att_file, col_cfg, self.icon_path)
 
     def open_anomaly_dialog(self):
         main_file = self.txt_main.get().strip()
@@ -7993,6 +8114,17 @@ class ModernCustomTkinterApp:
                 self.root.after(0, lambda err=str(e): _err(err))
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def toggle_manual_inputs(self):
+        """เปิด/ปิด แผงเลือกไฟล์วันลาอนุมัติและใบแจ้งเวลาแบบเดิม"""
+        if self.inputs_expanded:
+            self.frame_inputs_body.pack_forget()
+            self.btn_toggle_inputs.configure(text="📂 [+] นำเข้าไฟล์ Excel สำรอง (วันลาอนุมัติ / ใบแจ้งเวลา)")
+            self.inputs_expanded = False
+        else:
+            self.frame_inputs_body.pack(fill="x", padx=4, pady=(2, 6))
+            self.btn_toggle_inputs.configure(text="📂 [-] ย่อซ่อนแผงนำเข้าไฟล์ Excel สำรอง")
+            self.inputs_expanded = True
 
     def toggle_column_settings(self):
         if self.cols_expanded:

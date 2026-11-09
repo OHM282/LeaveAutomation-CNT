@@ -650,37 +650,38 @@ def test_multi_day_leave_holiday_and_sunday_skipping():
     assert date(2026, 10, 23) not in somchai_dates, "23 Oct (Holiday) should be skipped for Annual Leave"
     assert date(2026, 10, 25) not in somchai_dates, "25 Oct (Sunday) should be skipped for Annual Leave"
 
-    # ตรวจสอบสมหญิง (ลาไม่ได้รับค่าจ้าง): ต้องมีครบทั้ง 5 วัน (22, 23, 24, 25, 26) ไม่ข้ามวันหยุดและวันอาทิตย์
+    # ตรวจสอบสมหญิง (ลาไม่ได้รับค่าจ้าง 5 วัน): ลามากกว่า 1 วันต่อกัน ต้องข้ามวันหยุดและวันอาทิตย์เช่นกัน
+    # ไม่นับเป็นการลา ให้ถือว่าเป็นวันหยุด หรือหยุดนักขัตฤกษ์
     somying_dates = {r['date'] for r in recs_somying}
-    assert somying_dates == target_dates, f"Somying got {somying_dates}"
-    assert date(2026, 10, 23) in somying_dates, "23 Oct must be counted for unpaid leave"
-    assert date(2026, 10, 25) in somying_dates, "25 Oct must be counted for unpaid leave"
+    assert somying_dates == {date(2026, 10, 22), date(2026, 10, 24), date(2026, 10, 26)}, f"Somying got {somying_dates}"
+    assert date(2026, 10, 23) not in somying_dates, "23 Oct (Holiday) should be skipped for Unpaid Leave"
+    assert date(2026, 10, 25) not in somying_dates, "25 Oct (Sunday) should be skipped for Unpaid Leave"
+
+    # กรณี 2.3: ทดสอบพนักงานลาคลอด / ลาระยะยาว 90 วัน (2026-08-10 To 2026-11-07)
+    df_data_90 = [
+        ["ลำดับ", "ชื่อพนักงาน", "ประเภทการลา", "วันที่ลา", "ถึงวันที่", "จำนวนวัน"],
+        [1, "A03333 : นางสาวมาลี ทดสอบ", "ลาคลอด - Maternity Leave (90 วัน)", "2026-08-10", "2026-11-07", "90 วัน 0 ชั่วโมง 0 นาที"]
+    ]
+    df_appr_90 = pd.DataFrame(df_data_90)
+    recs_90 = parse_approval_records(df_appr_90, target_dates, lambda m: None)
+    dates_90 = {r['date'] for r in recs_90}
+    assert dates_90 == {date(2026, 10, 22), date(2026, 10, 24), date(2026, 10, 26)}, f"90-day leave got {dates_90}"
+    assert date(2026, 10, 23) not in dates_90, "23 Oct (Holiday) must be skipped in 90-day leave"
+    assert date(2026, 10, 25) not in dates_90, "25 Oct (Sunday) must be skipped in 90-day leave"
 
     # 3. ทดสอบการบันทึกลงชีท (evaluate_all_records)
-    # ชีทวันหยุด (23.10.26) และชีทวันอาทิตย์ (25.10.26) สำหรับลาไม่ได้รับค่าจ้าง
+    # ในวันทำงาน (22.10.26) บันทึกการลาปกติ
     wb = openpyxl.Workbook()
-    ws_hol = wb.active
-    ws_hol.title = "23.10.26"
-    ws_hol['A1'] = 'AC-No'; ws_hol['B1'] = 'Name'; ws_hol['E1'] = 'Time'; ws_hol['G1'] = 'Leave'; ws_hol['Q1'] = 'Code'
-    ws_hol['A2'] = '2222'; ws_hol['B2'] = 'นายสมหญิง ทดสอบ'; ws_hol['E2'] = None; ws_hol['G2'] = None; ws_hol['Q2'] = '=+P2-1'
+    ws_work = wb.active
+    ws_work.title = "22.10.26"
+    ws_work['A1'] = 'AC-No'; ws_work['B1'] = 'Name'; ws_work['E1'] = 'Time'; ws_work['G1'] = 'Leave'; ws_work['Q1'] = 'Code'
+    ws_work['A2'] = '2222'; ws_work['B2'] = 'นายสมหญิง ทดสอบ'; ws_work['E2'] = None; ws_work['G2'] = None; ws_work['Q2'] = '=+P2-1'
 
-    ws_sun = wb.create_sheet("25.10.26")
-    ws_sun['A1'] = 'AC-No'; ws_sun['B1'] = 'Name'; ws_sun['E1'] = 'Time'; ws_sun['G1'] = 'Leave'; ws_sun['Q1'] = 'Code'
-    ws_sun['A2'] = '2222'; ws_sun['B2'] = 'นายสมหญิง ทดสอบ'; ws_sun['E2'] = None; ws_sun['G2'] = None; ws_sun['Q2'] = '=+P2-1'
-
-    sheet_date_map = {
-        date(2026, 10, 23): "23.10.26",
-        date(2026, 10, 25): "25.10.26"
-    }
-
+    sheet_date_map = {date(2026, 10, 22): "22.10.26"}
     summary, items = evaluate_all_records(wb, sheet_date_map, recs_somying, [], col_config={})
-    assert summary['updates_count'] == 2, f"Expected 2 updates for unpaid leave on holiday and Sunday, got {summary['updates_count']}"
-
-    # ตรวจสอบรายการแก้ไข: ต้องลง 'ลาไม่ได้รับค่าจ้าง' ในช่อง G และ 'อ' ในช่อง Q
-    for item in items:
-        updates = item.get('cell_updates', {})
-        assert 'G2' in updates and 'ลาไม่ได้รับค่าจ้าง' in updates['G2']
-        assert 'Q2' in updates and updates['Q2'] == 'อ'
+    assert summary['updates_count'] == 1, f"Expected 1 update on workday, got {summary['updates_count']}"
+    assert items[0]['cell_updates']['G2'] == 'ลาไม่ได้รับค่าจ้าง'
+    assert items[0]['cell_updates']['Q2'] == 'อ'
 
     wb.close()
 

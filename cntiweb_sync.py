@@ -9,7 +9,7 @@ import io
 import zipfile
 import json
 import re
-from datetime import datetime, date
+from datetime import datetime, date, timedelta, time
 import requests
 import urllib3
 import pandas as pd
@@ -94,6 +94,95 @@ def load_wb_safe(filepath, data_only=True):
     return openpyxl.load_workbook(filepath, data_only=data_only)
 
 
+def extract_shift_and_grace_from_wb(wb):
+    """
+    ตรวจจับ Shift (กะทำงาน) และ Grace (ระยะผ่อนผัน) จากชีทสรุป หรือชีทใดๆ ในไฟล์ STAFF TIME
+    คืนค่า dict:
+        'shift_raw': str,
+        'grace_raw': str,
+        'start_str': str,
+        'end_str': str,
+        'grace_mins': int,
+        'cutoff_str': str,
+        'rule_desc': str
+    """
+    shift_val = ""
+    grace_val = ""
+    
+    # 1. ค้นหาในทุกชีท (สแกนแถว 1-6 คอลัมน์ 1-45)
+    for sname in wb.sheetnames:
+        ws = wb[sname]
+        for r in range(1, 12):
+            for c in range(1, 60):
+                cell_v = str(ws.cell(r, c).value or "").strip()
+                if not cell_v:
+                    continue
+                if ("SELECT SHIFT" in cell_v.upper() or "กะทำงาน" in cell_v) and not shift_val:
+                    for dr, dc in [(1, 0), (1, 1), (0, 1), (1, 2), (2, 0)]:
+                        cand = str(ws.cell(r+dr, c+dc).value or "").strip()
+                        if cand and not any(k in cand.upper() for k in ["STEP", "SELECT", "กะ"]):
+                            shift_val = cand
+                            break
+                if ("GRACE" in cell_v.upper() or "ระยะผ่อนผัน" in cell_v) and not grace_val:
+                    for dr, dc in [(1, 0), (1, 1), (0, 1), (1, 2), (2, 0)]:
+                        cand = str(ws.cell(r+dr, c+dc).value or "").strip()
+                        if cand and not any(k in cand.upper() for k in ["STEP", "GRACE", "ผ่อนผัน"]):
+                            grace_val = cand
+                            break
+        if shift_val and grace_val:
+            break
+            
+    # 2. ถ้ายังไม่พบ shift_val ให้ลองตรวจสูตรในชีทรายวัน
+    if not shift_val:
+        for sname in wb.sheetnames:
+            if re.match(r'^\d{1,2}[\.\-]\d{1,2}[\.\-]\d{2,4}$', sname.strip()):
+                ws = wb[sname]
+                formula_i2 = str(ws['I2'].value or '')
+                m_t = re.search(r'TIME\((\d+),(\d+),\d+\)', formula_i2)
+                if m_t:
+                    h, m = int(m_t.group(1)), int(m_t.group(2))
+                    shift_val = f"Normal ({h:02d}:{m:02d} - {(h+9):02d}:{m:02d})"
+                break
+
+    if not shift_val:
+        shift_val = "Normal (07:30 - 16:30)"
+    if not grace_val:
+        grace_val = "ตรงเวลา (0 นาที)"
+
+    m_hours = re.findall(r'(\d{1,2}):(\d{2})', shift_val)
+    if len(m_hours) >= 2:
+        h1, m1 = int(m_hours[0][0]), int(m_hours[0][1])
+        h2, m2 = int(m_hours[1][0]), int(m_hours[1][1])
+        start_str = f"{h1:02d}:{m1:02d}"
+        end_str = f"{h2:02d}:{m2:02d}"
+    else:
+        h1, m1 = 7, 30
+        h2, m2 = 16, 30
+        start_str = "07:30"
+        end_str = "16:30"
+
+    m_grace = re.search(r'(\d+)\s*นาที', grace_val)
+    grace_mins = int(m_grace.group(1)) if m_grace else (5 if "5" in grace_val else 0)
+    
+    t_start = datetime(2000, 1, 1, h1, m1)
+    t_cutoff = t_start + timedelta(minutes=grace_mins)
+    cutoff_str = t_cutoff.strftime("%H:%M")
+    
+    grace_label = f"สายได้ {grace_mins} นาที" if grace_mins > 0 else "ตรงเวลา 0 นาที"
+    
+    rule_desc = f"ตัดรอบสาย {cutoff_str} น. ({grace_label}) | เวลาทำงานปกติ {start_str} - {end_str} น."
+    
+    return {
+        'shift_raw': shift_val,
+        'grace_raw': grace_val,
+        'start_str': start_str,
+        'end_str': end_str,
+        'grace_mins': grace_mins,
+        'cutoff_str': cutoff_str,
+        'rule_desc': rule_desc
+    }
+
+
 def extract_project_info_from_staff_time(filepath):
     """
     ตรวจจับชื่อโครงการ รหัสหน่วยงาน (แปลงเป็น 4 หลัก) และช่วงเวลางวดงาน
@@ -115,6 +204,8 @@ def extract_project_info_from_staff_time(filepath):
         'year': year_now,
         'start_date': f"{year_now}-11-01",
         'end_date': f"{year_now}-11-14",
+        'work_rule_desc': '',
+        'sheet_count': 0,
         'detected': False
     }
     
@@ -141,6 +232,7 @@ def extract_project_info_from_staff_time(filepath):
             result['start_date'] = detected_dates[0].strftime('%Y-%m-%d')
             result['end_date'] = detected_dates[-1].strftime('%Y-%m-%d')
             result['year'] = str(detected_dates[0].year)
+            result['sheet_count'] = len(detected_dates)
             result['detected'] = True
 
         # 2. ค้นหาชีทสรุปภาพรวม (เช่น WK.3-4-5.1856) หรือชีทแรกที่ไม่ใช่คู่มือ/ชีทรายวัน
@@ -180,7 +272,7 @@ def extract_project_info_from_staff_time(filepath):
                     if m_cn:
                         result['dept_code'] = normalize_dept_code(m_cn.group(1))
                         clean_name = m_cn.group(2).strip()
-                        clean_name = re.sub(r'งวด.*|ประจำเดือน.*', '', clean_name).strip()
+                        clean_name = re.sub(r'งวด.*|ประจำเดือน.*', '', clean_name).strip().rstrip(' -:')
                         if clean_name:
                             result['project_name'] = clean_name
                             result['detected'] = True
@@ -189,7 +281,7 @@ def extract_project_info_from_staff_time(filepath):
                         if m_d:
                             result['dept_code'] = normalize_dept_code(m_d[0])
                         clean_p = re.sub(r'โครงการหน่วยงาน|โครงการ|หน่วยงาน|CN\.?\d+|[:：\-\(\)]', ' ', row_str, flags=re.IGNORECASE)
-                        clean_p = re.sub(r'\s+', ' ', clean_p).strip()
+                        clean_p = re.sub(r'\s+', ' ', clean_p).strip().rstrip(' -:')
                         if clean_p and len(clean_p) > 2:
                             result['project_name'] = clean_p
                             result['detected'] = True
@@ -206,6 +298,9 @@ def extract_project_info_from_staff_time(filepath):
                         result['end_date'] = f'{d2_y:04d}-{d2_m:02d}-{d2_d:02d}'
                         result['year'] = str(d1_y)
                         result['detected'] = True
+        # ตรวจจับกะทำงานและระยะผ่อนผัน (Shift & Grace Period)
+        shift_info = extract_shift_and_grace_from_wb(wb)
+        result['work_rule_desc'] = shift_info.get('rule_desc', '')
         wb.close()
     except Exception:
         pass
