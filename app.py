@@ -171,6 +171,130 @@ DEFAULT_UI_FONT = get_best_ui_font()
 DEFAULT_UI_FONT_BOLD = get_best_ui_font_bold()
 
 # -------------------------------------------------------------
+# Advanced Thai Typography Shaper (OpenType GSUB -> WinThai / MacThai PUA Adapter)
+# แก้ปัญหา GDI ExtTextOutW ใน Tkinter ไม่รัน OpenType GSUB ทำให้วรรณยุกต์ซ้อนสระบน (เช่น เพื่อ) ชนกัน
+# ฟอนต์ DB Airy Std Rounded มี PUA U+F700 - U+F71A ครบทุกตัว ทำให้แสดงผลสวยงาม 100% โดยไม่ต้องแก้ฟอนต์
+# -------------------------------------------------------------
+UPPER_VOWELS = {0x0E31, 0x0E34, 0x0E35, 0x0E36, 0x0E37, 0x0E47, 0x0E4D}
+TONE_LEVEL2 = {0x0E48: 0xF713, 0x0E49: 0xF714, 0x0E4A: 0xF715, 0x0E4B: 0xF716, 0x0E4C: 0xF717}
+TALL_CONSONANTS = {0x0E1B, 0x0E1D, 0x0E1F, 0x0E2C}
+VOWELS_LEFT = {0x0E31: 0xF710, 0x0E34: 0xF701, 0x0E35: 0xF702, 0x0E36: 0xF703, 0x0E37: 0xF704, 0x0E47: 0xF711, 0x0E4D: 0xF712}
+TONES_LEFT_LV1 = {0x0E48: 0xF705, 0x0E49: 0xF706, 0x0E4A: 0xF707, 0x0E4B: 0xF708, 0x0E4C: 0xF709}
+LOWER_VOWELS = {0x0E38: 0xF718, 0x0E39: 0xF719, 0x0E3A: 0xF71A}
+TAIL_CUT_CONSONANTS = {0x0E0D: 0xF70F, 0x0E10: 0xF700}
+DEEP_CONSONANTS = {0x0E0E, 0x0E0F}
+
+def shape_thai_text(text):
+    """แปลงรหัสอักขระไทยที่มีสระบนซ้อนวรรณยุกต์ หรือพยัญชนะหางยาว ให้เป็น PUA เพื่อให้ GDI เรนเดอร์ถูกต้อง 100%"""
+    if not text or not isinstance(text, str):
+        return text
+    chars = list(text)
+    out = []
+    i = 0
+    n = len(chars)
+    while i < n:
+        c = chars[i]
+        code = ord(c)
+        # 1. พยัญชนะหางยาว (ป ฝ ฟ ฬ) + สระบน หรือ วรรณยุกต์
+        if code in TALL_CONSONANTS and i + 1 < n:
+            next_code = ord(chars[i+1])
+            if next_code in UPPER_VOWELS:
+                vowel_char = chr(VOWELS_LEFT.get(next_code, next_code))
+                out.append(c)
+                if i + 2 < n and ord(chars[i+2]) in TONE_LEVEL2:
+                    tone_char = chr(TONE_LEVEL2[ord(chars[i+2])])
+                    out.append(vowel_char)
+                    out.append(tone_char)
+                    i += 3
+                    continue
+                else:
+                    out.append(vowel_char)
+                    i += 2
+                    continue
+            elif next_code in TONES_LEFT_LV1:
+                out.append(c)
+                out.append(chr(TONES_LEFT_LV1[next_code]))
+                i += 2
+                continue
+
+        # 2. สระบนทั่วไป (ั ิ ี ึ ื ็ ํ) + วรรณยุกต์ (่ ้ ๊ ๋ ์) -> ยกวรรณยุกต์ขึ้นเป็นชั้น 2
+        if code in UPPER_VOWELS and i + 1 < n:
+            next_code = ord(chars[i+1])
+            if next_code in TONE_LEVEL2:
+                out.append(c)
+                out.append(chr(TONE_LEVEL2[next_code]))
+                i += 2
+                continue
+
+        # 3. พยัญชนะตัดเชิง (ญ ฐ) + สระล่าง (ุ ู ฺ)
+        if code in TAIL_CUT_CONSONANTS and i + 1 < n:
+            next_code = ord(chars[i+1])
+            if next_code in LOWER_VOWELS:
+                out.append(chr(TAIL_CUT_CONSONANTS[code]))
+                out.append(chr(LOWER_VOWELS[next_code]))
+                i += 2
+                continue
+
+        # 4. พยัญชนะหางล่างยาว (ฎ ฏ) + สระล่าง
+        if code in DEEP_CONSONANTS and i + 1 < n:
+            next_code = ord(chars[i+1])
+            if next_code in LOWER_VOWELS:
+                out.append(c)
+                out.append(chr(LOWER_VOWELS[next_code]))
+                i += 2
+                continue
+
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+def install_thai_shaper():
+    """แพตช์ CustomTkinter และ Tkinter ทั่วทั้งระบบให้อักขระภาษาไทยถูกคำนวณผ่าน Shaper อัตโนมัติ"""
+    targets = [
+        ctk.CTkLabel,
+        ctk.CTkButton,
+        ctk.CTkCheckBox,
+        ctk.CTkRadioButton,
+        ctk.CTkSwitch,
+        ctk.CTkOptionMenu,
+        ctk.CTkComboBox,
+        tk.Label,
+        tk.Button
+    ]
+    for cls in targets:
+        orig_init = cls.__init__
+        def make_init(orig_fn):
+            def new_init(self, *args, **kwargs):
+                if "text" in kwargs and isinstance(kwargs["text"], str):
+                    kwargs["text"] = shape_thai_text(kwargs["text"])
+                orig_fn(self, *args, **kwargs)
+            return new_init
+        cls.__init__ = make_init(orig_init)
+
+        if hasattr(cls, "configure"):
+            orig_conf = cls.configure
+            def make_conf(orig_fn):
+                def new_conf(self, *args, **kwargs):
+                    if "text" in kwargs and isinstance(kwargs["text"], str):
+                        kwargs["text"] = shape_thai_text(kwargs["text"])
+                    return orig_fn(self, *args, **kwargs)
+                return new_conf
+            cls.configure = make_conf(orig_conf)
+            if hasattr(cls, "config"):
+                cls.config = cls.configure
+
+    # แพตช์ Tkinter Widget Dictionary setter (w["text"] = ...)
+    orig_setitem = tk.Widget.__setitem__
+    def new_setitem(self, key, value):
+        if key == "text" and isinstance(value, str):
+            value = shape_thai_text(value)
+        return orig_setitem(self, key, value)
+    tk.Widget.__setitem__ = new_setitem
+
+install_thai_shaper()
+
+
+# -------------------------------------------------------------
 # Microsoft Fluent 2 Design Tokens (Adaptive Dual-Mode)
 # -------------------------------------------------------------
 FLUENT_LIGHT = {
@@ -6788,31 +6912,67 @@ class ModernCustomTkinterApp:
         self.txt_appr = ctk.CTkEntry(self.col_left)
         self.txt_att = ctk.CTkEntry(self.col_left)
 
-        # DROPZONE BANNER (สไตล์ Modern Bento Upload ตามแบบเดิมที่สวยงาม)
+        # DROPZONE HERO BANNER (สไตล์ Modern Web SaaS Upload Component สวยงามระดับพรีเมียม)
         self.dropzone_box = ctk.CTkFrame(
             self.col_left,
-            fg_color=("#F8FAFC", "#161E2E"),
+            fg_color=("#F8FAFC", "#151C2C"),
             border_width=2,
             border_color=("#93C5FD", "#2563EB"),
-            corner_radius=12,
+            corner_radius=14,
             cursor="hand2"
         )
-        self.dropzone_box.pack(fill="x", pady=(0, 8))
+        self.dropzone_box.pack(fill="x", pady=(0, 10))
 
-        lbl_drop_icon = ctk.CTkLabel(
-            self.dropzone_box,
-            text="📄",
-            font=ctk.CTkFont(size=24),
+        # Dropzone internal flex container
+        dz_container = ctk.CTkFrame(self.dropzone_box, fg_color="transparent", cursor="hand2")
+        dz_container.pack(fill="x", padx=14, pady=10)
+
+        # 1. Left Icon Capsule (ทรงแคปซูลโมเดิร์น ก้อนเมฆอัปโหลดสีฟ้าสบายตา)
+        icon_capsule = ctk.CTkFrame(
+            dz_container,
+            width=54,
+            height=54,
+            corner_radius=14,
+            fg_color=("#EFF6FF", "#1E293B"),
+            border_width=1.5,
+            border_color=("#BFDBFE", "#3B82F6"),
             cursor="hand2"
         )
-        lbl_drop_icon.pack(side="left", padx=(14, 8), pady=10)
+        icon_capsule.pack(side="left", padx=(0, 12))
+        icon_capsule.pack_propagate(False)
 
-        drop_text_frame = ctk.CTkFrame(self.dropzone_box, fg_color="transparent", cursor="hand2")
-        drop_text_frame.pack(side="left", fill="both", expand=True, pady=8)
+        lbl_drop_cloud = ctk.CTkLabel(
+            icon_capsule,
+            text="☁",
+            font=ctk.CTkFont(size=30),
+            text_color=self.color_primary,
+            cursor="hand2"
+        )
+        lbl_drop_cloud.place(relx=0.5, rely=0.5, anchor="center")
+
+        # 2. Right Action Button (แพ็กฝั่งขวาก่อนเพื่อให้ได้ความกว้างเต็ม 130px ไม่โดนบีบ)
+        btn_drop_browse = ctk.CTkButton(
+            dz_container,
+            text="📁 เลือกไฟล์",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18, weight="bold"),
+            fg_color=self.color_primary,
+            hover_color=self.color_primary_hover,
+            text_color="#FFFFFF",
+            width=130,
+            height=40,
+            corner_radius=8,
+            command=self.browse_main
+        )
+        btn_drop_browse.pack(side="right", padx=(10, 0))
+        add_tooltip(btn_drop_browse, "คลิกเพื่อเปิดหน้าต่างเลือกไฟล์ Excel จากเครื่องคอมพิวเตอร์")
+
+        # 3. Center Text & Tag Pills (ขยายเต็มพื้นที่ที่เหลือ)
+        drop_text_frame = ctk.CTkFrame(dz_container, fg_color="transparent", cursor="hand2")
+        drop_text_frame.pack(side="left", fill="both", expand=True)
 
         lbl_drop_prompt = ctk.CTkLabel(
             drop_text_frame,
-            text="คลิกเลือกไฟล์ หรือลากไฟล์มาวางที่นี่ (Drag & Drop)",
+            text="ลากไฟล์ Excel มาวางที่นี่ หรือ คลิกเพื่อเปิดเลือกไฟล์",
             font=ctk.CTkFont(family=self.font_family_bold, size=20, weight="bold"),
             text_color=self.color_primary,
             anchor="w",
@@ -6820,23 +6980,71 @@ class ModernCustomTkinterApp:
         )
         lbl_drop_prompt.pack(anchor="w", fill="x")
 
-        lbl_drop_hint = ctk.CTkLabel(
+        lbl_drop_sub = ctk.CTkLabel(
             drop_text_frame,
-            text="รองรับไฟล์ Excel (.xlsx, .xlsm) ของ STAFF TIME, วันลา และใบแจ้งเวลา (สูงสุด 50 MB)",
+            text="รองรับไฟล์ Excel ของ STAFF TIME, วันลาอนุมัติ และใบแจ้งเวลาทำงาน",
             font=ctk.CTkFont(family=self.font_family, size=16),
             text_color=self.color_text_muted,
             anchor="w",
             cursor="hand2"
         )
-        lbl_drop_hint.pack(anchor="w", fill="x")
+        lbl_drop_sub.pack(anchor="w", fill="x", pady=(1, 4))
 
-        for _w in (self.dropzone_box, lbl_drop_icon, drop_text_frame, lbl_drop_prompt, lbl_drop_hint):
+        # Tag Pills Row (ชิปแสดงฟอร์แมตที่รองรับและขนาดไฟล์สูงสุด เหมือนเว็บ SaaS)
+        pills_row = ctk.CTkFrame(drop_text_frame, fg_color="transparent", cursor="hand2")
+        pills_row.pack(anchor="w", fill="x")
+
+        pill_exts = ctk.CTkLabel(
+            pills_row,
+            text="[ .XLSX / .XLSM / .XLS ]",
+            font=ctk.CTkFont(family=self.font_family_bold, size=14),
+            fg_color=("#E0F2FE", "#1E3A8A"),
+            text_color=self.color_primary,
+            corner_radius=6,
+            height=24,
+            padx=8,
+            cursor="hand2"
+        )
+        pill_exts.pack(side="left", padx=(0, 6))
+
+        pill_size = ctk.CTkLabel(
+            pills_row,
+            text="[ สูงสุด 50 MB ]",
+            font=ctk.CTkFont(family=self.font_family, size=14),
+            fg_color=("#F1F5F9", "#242C3D"),
+            text_color=self.color_text_muted,
+            corner_radius=6,
+            height=24,
+            padx=8,
+            cursor="hand2"
+        )
+        pill_size.pack(side="left", padx=(0, 6))
+
+        pill_auto = ctk.CTkLabel(
+            pills_row,
+            text="[ ⚡ ตรวจจับคอลัมน์อัตโนมัติ ]",
+            font=ctk.CTkFont(family=self.font_family, size=14),
+            fg_color=("#DCFCE7", "#14532D"),
+            text_color=self.color_emerald,
+            corner_radius=6,
+            height=24,
+            padx=8,
+            cursor="hand2"
+        )
+        pill_auto.pack(side="left")
+
+        # ผูกคลิกทุกชิ้นส่วนใน Dropzone เพื่อเรียก browse_main()
+        for _w in (self.dropzone_box, dz_container, icon_capsule, lbl_drop_cloud,
+                   drop_text_frame, lbl_drop_prompt, lbl_drop_sub, pills_row,
+                   pill_exts, pill_size, pill_auto):
             _w.bind("<Button-1>", lambda e: self.browse_main())
 
         def _dz_enter(e):
             self.dropzone_box.configure(border_color="#2563EB", fg_color=("#EFF6FF", "#1E2B4C"))
+            icon_capsule.configure(border_color="#2563EB", fg_color=("#DBEAFE", "#2563EB"))
         def _dz_leave(e):
-            self.dropzone_box.configure(border_color=("#93C5FD", "#2563EB"), fg_color=("#F8FAFC", "#161E2E"))
+            self.dropzone_box.configure(border_color=("#93C5FD", "#2563EB"), fg_color=("#F8FAFC", "#151C2C"))
+            icon_capsule.configure(border_color=("#BFDBFE", "#3B82F6"), fg_color=("#EFF6FF", "#1E293B"))
         self.dropzone_box.bind("<Enter>", _dz_enter)
         self.dropzone_box.bind("<Leave>", _dz_leave)
 
@@ -6905,6 +7113,82 @@ class ModernCustomTkinterApp:
         )
         btn_cloud_sync.pack(fill="x", padx=14, pady=(0, 8))
         add_tooltip(btn_cloud_sync, "คลิกเพื่อเปิดหน้าต่างซิงค์ข้อมูลวันลาและใบแจ้งเวลาจาก CNTIWEB อัตโนมัติ (1-Click Sync)")
+
+        # CARD 3: 📌 แผงสรุปกฎเกณฑ์บริษัทและเงื่อนไขประมวลผล (Corporate Attendance & Leave Rules Dashboard)
+        # เติมเต็มพื้นที่ว่างด้านล่างของ Col A ให้สมดุล แน่นหนา ไม่โล่ง และแสดงเงื่อนไขสำคัญที่เพิ่งปรับปรุง
+        self.card_rules_dashboard = ctk.CTkFrame(
+            self.col_left,
+            fg_color=self.color_card_bg,
+            border_width=1.5,
+            border_color=self.color_border,
+            corner_radius=12
+        )
+        self.card_rules_dashboard.pack(fill="x", pady=(0, 8))
+
+        rules_head = ctk.CTkFrame(self.card_rules_dashboard, fg_color="transparent")
+        rules_head.pack(fill="x", padx=14, pady=(8, 4))
+
+        lbl_rules_badge = ctk.CTkLabel(
+            rules_head,
+            text="📌 กฎเกณฑ์บริษัท",
+            font=ctk.CTkFont(family=self.font_family_bold, size=15),
+            fg_color=("#EFF6FF", "#1E293B"),
+            text_color=self.color_primary,
+            corner_radius=6,
+            height=24,
+            padx=8
+        )
+        lbl_rules_badge.pack(side="left", padx=(0, 8))
+
+        lbl_rules_title = ctk.CTkLabel(
+            rules_head,
+            text="สรุปกฎเกณฑ์และเงื่อนไขการประมวลผล (Corporate Rules)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18, weight="bold"),
+            text_color=self.color_text_primary
+        )
+        lbl_rules_title.pack(side="left")
+
+        # Container for the 3 rule chips (แผงชิป 3 ข้อ กว้างสบายตา ไม่ล้น ไม่เบียด)
+        rules_body = ctk.CTkFrame(self.card_rules_dashboard, fg_color="transparent")
+        rules_body.pack(fill="x", padx=12, pady=(2, 8))
+
+        rules_list = [
+            ("🌴 กฎข้ามวันหยุด", self.color_emerald, "ลาต่อเนื่องตรงกับวันอาทิตย์/วันหยุดบริษัท ไม่นับเป็นการลา (รองรับสูงสุด 90 วัน)"),
+            ("⏰ เวลาเข้างาน 07:30", self.color_primary, "มีใบแจ้งเวลาช่วงเช้า (04:00 - 11:30 น.) บันทึกเวลาเข้างานเป็น 07:30 น. อัตโนมัติ"),
+            ("📝 หมายเหตุช่อง G", ("#D97706", "#F59E0B"), "ระบบเติมคำว่า 'มีใบแจ้งฯ' ลงในช่องประเภทลาให้อัตโนมัติ เพื่อให้ผู้ดูแลตรวจสอบได้ง่าย")
+        ]
+
+        for tag_text, tag_color, desc_text in rules_list:
+            row_box = ctk.CTkFrame(
+                rules_body,
+                fg_color=self.color_subtle_surface,
+                corner_radius=6,
+                border_width=1,
+                border_color=self.color_border_subtle,
+                height=30
+            )
+            row_box.pack(fill="x", pady=2)
+            row_box.pack_propagate(False)
+
+            lbl_t = ctk.CTkLabel(
+                row_box,
+                text=tag_text,
+                font=ctk.CTkFont(family=self.font_family_bold, size=14, weight="bold"),
+                text_color=tag_color,
+                width=175,
+                anchor="w"
+            )
+            lbl_t.pack(side="left", padx=(8, 4))
+
+            lbl_d = ctk.CTkLabel(
+                row_box,
+                text=desc_text,
+                font=ctk.CTkFont(family=self.font_family, size=14),
+                text_color=self.color_text_muted,
+                anchor="w"
+            )
+            lbl_d.pack(side="left", fill="x", expand=True)
+
 
         # =============================================================
         # 2B. คอลัมน์ฝั่งขวา (COLUMN B): วันลา/ใบแจ้งย่อซ่อน + SAVE MODE + ACTION
@@ -7317,6 +7601,71 @@ class ModernCustomTkinterApp:
         self.lbl_precheck_main = ctk.CTkLabel(self.col_right)
         self.lbl_precheck_input = ctk.CTkLabel(self.col_right)
         self.lbl_precheck_ready = ctk.CTkLabel(self.col_right)
+
+        # CARD 4: ⚡ บันทึกการทำงานสด (Live Activity Feed & Status Console)
+        # เติมเต็มพื้นที่ว่างด้านล่างของ Col B ให้สมดุล แน่นหนา เห็นสถานะสดได้ทันทีบนหน้าจอหลัก
+        self.card_live_stream = ctk.CTkFrame(
+            self.col_right,
+            fg_color=self.color_card_bg,
+            border_width=1.5,
+            border_color=self.color_border,
+            corner_radius=12
+        )
+        self.card_live_stream.pack(fill="both", expand=True, pady=(0, 6))
+
+        feed_hdr = ctk.CTkFrame(self.card_live_stream, fg_color="transparent")
+        feed_hdr.pack(fill="x", padx=12, pady=(8, 4))
+
+        lbl_feed_badge = ctk.CTkLabel(
+            feed_hdr,
+            text="⚡ LIVE",
+            font=ctk.CTkFont(family=self.font_family_bold, size=14),
+            fg_color=("#DCFCE7", "#14532D"),
+            text_color=self.color_emerald,
+            corner_radius=6,
+            height=24,
+            padx=8
+        )
+        lbl_feed_badge.pack(side="left", padx=(0, 8))
+
+        lbl_feed_title = ctk.CTkLabel(
+            feed_hdr,
+            text="บันทึกกิจกรรมระบบแบบเรียลไทม์ (Live Activity Feed)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18, weight="bold"),
+            text_color=self.color_text_primary
+        )
+        lbl_feed_title.pack(side="left")
+
+        btn_feed_history = ctk.CTkButton(
+            feed_hdr,
+            text="🔍 ดูประวัติเต็ม",
+            font=ctk.CTkFont(family=self.font_family, size=14),
+            fg_color=self.color_subtle_surface,
+            hover_color=("#E2E8F0", "#334155"),
+            text_color=self.color_primary,
+            border_width=1,
+            border_color=self.color_border_subtle,
+            width=90,
+            height=26,
+            corner_radius=6,
+            command=self.open_activity_history
+        )
+        btn_feed_history.pack(side="right")
+        add_tooltip(btn_feed_history, "เปิดหน้าต่างประวัติการทำงานแบบขยายเต็ม (Activity History Viewer)")
+
+        self.txt_live_feed = ctk.CTkTextbox(
+            self.card_live_stream,
+            font=ctk.CTkFont(family=self.font_family, size=15),
+            fg_color=self.color_subtle_surface,
+            text_color=self.color_text_primary,
+            corner_radius=8,
+            border_width=1,
+            border_color=self.color_border_subtle,
+            height=140,
+            wrap="word"
+        )
+        self.txt_live_feed.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+
 
         # =============================================================
         # 2C. คอลัมน์ขวาสุด (COLUMN C): ลำดับขั้นตอนแนวตั้ง (Bento Stepper Rail 185px ตัวหนังสือใหญ่เดิม 20pt/18pt)
@@ -8383,6 +8732,16 @@ class ModernCustomTkinterApp:
         if not hasattr(self, 'log_entries'):
             self.log_entries = []
         self.log_entries.append((ts, level, body))
+
+        # ส่งต่อข้อความสดไปยัง txt_live_feed บนหน้าต่างหลัก
+        if hasattr(self, 'txt_live_feed') and self.txt_live_feed:
+            try:
+                self.txt_live_feed.configure(state="normal")
+                self.txt_live_feed.insert("end", f"[{ts}] {body}\n")
+                self.txt_live_feed.see("end")
+                self.txt_live_feed.configure(state="disabled")
+            except Exception:
+                pass
 
         # ส่งต่อข้อความสดไปยัง ActivityHistoryDialog หากเปิดอยู่
         if hasattr(self, 'activity_dialog') and self.activity_dialog and self.activity_dialog.winfo_exists():
