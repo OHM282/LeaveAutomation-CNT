@@ -476,6 +476,86 @@ def format_display_filename(filename, max_len=24):
     return f"{name[:head_len]}...{name[-tail_len:]}{ext}"
 
 
+
+# -------------------------------------------------------------
+# Win32 Native 64-bit Drag & Drop Subsystem (UIPI Bypass & Unicode)
+# -------------------------------------------------------------
+import ctypes
+from ctypes import wintypes
+
+_NATIVE_DND_HOOK_REFS = []
+
+def hook_native_drop(widget, callback):
+    """
+    ลงทะเบียน Win32 Drag & Drop แบบ Native 64-bit รองรับ Unicode / ภาษาไทย 100%
+    แก้ปัญหา windnd access violation บน Python 3.14 ได้อย่างเด็ดขาด
+    """
+    if not widget:
+        return False
+    try:
+        hwnd = widget.winfo_id() if hasattr(widget, 'winfo_id') else widget
+    except Exception:
+        return False
+
+    try:
+        user32 = ctypes.windll.user32
+        shell32 = ctypes.windll.shell32
+        GWL_WNDPROC = -4
+        WM_DROPFILES = 0x0233
+
+        # UIPI Message Filter Bypass
+        for msg_id in (0x0233, 0x004A, 0x0049):
+            try:
+                user32.ChangeWindowMessageFilter(msg_id, 1)
+            except Exception:
+                pass
+
+        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongPtrW.restype = ctypes.c_void_p
+
+        WNDPROC = ctypes.WINFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, WNDPROC]
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+
+        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallWindowProcW.restype = wintypes.LPARAM
+
+        shell32.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+        shell32.DragQueryFileW.argtypes = [wintypes.WPARAM, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT]
+        shell32.DragQueryFileW.restype = wintypes.UINT
+        shell32.DragFinish.argtypes = [wintypes.WPARAM]
+
+        old_proc = user32.GetWindowLongPtrW(hwnd, GWL_WNDPROC)
+        if not old_proc:
+            return False
+
+        def _wndproc(h, msg, wp, lp):
+            if msg == WM_DROPFILES:
+                try:
+                    count = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
+                    file_list = []
+                    buf = ctypes.create_unicode_buffer(1024)
+                    for i in range(count):
+                        shell32.DragQueryFileW(wp, i, buf, 1024)
+                        file_list.append(buf.value)
+                    shell32.DragFinish(wp)
+                    if file_list and callback:
+                        callback(file_list)
+                except Exception as e:
+                    print("Error handling drop files:", e)
+                return 0
+            return user32.CallWindowProcW(old_proc, h, msg, wp, lp)
+
+        c_proc = WNDPROC(_wndproc)
+        _NATIVE_DND_HOOK_REFS.append(c_proc)
+        user32.SetWindowLongPtrW(hwnd, GWL_WNDPROC, c_proc)
+        shell32.DragAcceptFiles(hwnd, True)
+        return True
+    except Exception as e:
+        print("hook_native_drop error:", e)
+        return False
+
 # -------------------------------------------------------------
 # ระบบคำแนะนำแบบลอยเมื่อเมาส์ชี้ (Modern Tooltip - UI/UX Pro Max)
 # -------------------------------------------------------------
@@ -5200,14 +5280,8 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
 
-        # รองรับ Drag and Drop หลายไฟล์
-        try:
-            # windnd replaced by native hook
-            windnd.hook_dropfiles(self, func=self.on_files_dropped, force_unicode=True)
-            if hasattr(self, '_canvas') and self._canvas:
-                windnd.hook_dropfiles(self._canvas, func=self.on_files_dropped, force_unicode=True)
-        except Exception:
-            pass
+        # รองรับ Drag and Drop หลายไฟล์ (Native 64-bit Engine)
+        self._enable_drag_and_drop()
 
         self.transient(self.parent)
         self.attributes("-topmost", True)
@@ -5215,6 +5289,26 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.focus_force()
         self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _enable_drag_and_drop(self):
+        """เปิดใช้งานระบบ Drag and Drop ลากไฟล์มาวางบนหน้าต่างนำเข้าเวลาสแกนนิ้ว (Native 64-bit Recursive Hook)"""
+        try:
+            self.update_idletasks()
+            def _hook_tree(w):
+                if not w:
+                    return
+                hook_native_drop(w, self.on_files_dropped)
+                if hasattr(w, '_canvas') and w._canvas:
+                    hook_native_drop(w._canvas, self.on_files_dropped)
+                try:
+                    for ch in w.winfo_children():
+                        _hook_tree(ch)
+                except Exception:
+                    pass
+
+            _hook_tree(self)
+        except Exception as e:
+            print("FingerprintImportDialog DnD error:", e)
 
     def setup_ui(self):
         # 1. Header (Microsoft Fluent 2 Banner)
@@ -5279,28 +5373,43 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         # 3. Source Fingerprint Multi-File Drop Area (Bento Card 2)
         source_card = ctk.CTkFrame(main_content, fg_color="#ffffff", corner_radius=14, border_width=1.5, border_color="#93c5fd")
         source_card.pack(fill="x", pady=(0, 10))
+        self.source_card = source_card
 
-        drop_box = ctk.CTkFrame(source_card, fg_color="#eff6ff", corner_radius=10, border_width=1, border_color="#bfdbfe")
+        drop_box = ctk.CTkFrame(source_card, fg_color="#eff6ff", corner_radius=12, border_width=2, border_color="#bfdbfe", cursor="hand2")
         drop_box.pack(fill="x", padx=14, pady=12)
+        self.drop_box = drop_box
 
-        lbl_drop_ico = ctk.CTkLabel(drop_box, text="📁", font=ctk.CTkFont(size=32))
+        lbl_drop_ico = ctk.CTkLabel(drop_box, text="📁", font=ctk.CTkFont(size=36), cursor="hand2")
         lbl_drop_ico.pack(pady=(12, 2))
 
         lbl_drop_inst = ctk.CTkLabel(
             drop_box,
-            text="ลากไฟล์สแกนนิ้ว (.csv / .xlsx / .xls / .txt) มาวางที่นี่ หรือกดปุ่มด้านล่าง",
-            font=ctk.CTkFont(family=self.font_family_bold, size=20),
-            text_color="#1e40af"
+            text="ลากไฟล์สแกนนิ้ว (.csv / .xlsx / .xls / .txt) มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์",
+            font=ctk.CTkFont(family=self.font_family_bold, size=20, weight="bold"),
+            text_color="#1e40af",
+            cursor="hand2"
         )
         lbl_drop_inst.pack(pady=(0, 4))
 
         lbl_drop_sub = ctk.CTkLabel(
             drop_box,
-            text="• สามารถเลือกพร้อมกันได้หลายไฟล์ในครั้งเดียว (เช่น งวด 7 วัน เลือกพร้อมกัน 7 ไฟล์ได้ทันที)\n• รองรับไฟล์ที่ส่งออกจากเครื่องสแกนนิ้วทุกยี่ห้อ (AC-No, Name, Date, Time)",
+            text="• สามารถเลือกหรือลากไฟล์พร้อมกันได้หลายไฟล์ในครั้งเดียว (เช่น งวด 7 วัน เลือกพร้อมกัน 7 ไฟล์ได้ทันที)\n• รองรับไฟล์ที่ส่งออกจากเครื่องสแกนนิ้วทุกยี่ห้อ (AC-No, Name, Date, Time)",
             font=ctk.CTkFont(family=self.font_family, size=16),
-            text_color="#475569"
+            text_color="#475569",
+            cursor="hand2"
         )
         lbl_drop_sub.pack(pady=(0, 10))
+
+        # ผูกคลิกทุกส่วนของ Dropzone เพื่อเปิดเบราว์เซอร์เลือกไฟล์
+        for _w in (drop_box, lbl_drop_ico, lbl_drop_inst, lbl_drop_sub):
+            _w.bind("<Button-1>", lambda e: self.browse_scan_files())
+
+        def _fp_dz_enter(e):
+            drop_box.configure(border_color="#2563eb", fg_color="#dbeafe")
+        def _fp_dz_leave(e):
+            drop_box.configure(border_color="#bfdbfe", fg_color="#eff6ff")
+        drop_box.bind("<Enter>", _fp_dz_enter)
+        drop_box.bind("<Leave>", _fp_dz_leave)
 
         btn_row = ctk.CTkFrame(drop_box, fg_color="transparent")
         btn_row.pack(pady=(0, 14))
@@ -5439,6 +5548,13 @@ class FingerprintImportDialog(ctk.CTkToplevel):
     def on_files_dropped(self, files):
         if not files:
             return
+        # Flash drop_box border green on drop
+        if hasattr(self, 'drop_box') and self.drop_box:
+            try:
+                self.drop_box.configure(border_color="#10b981", border_width=3)
+                self.after(400, lambda: self.drop_box.configure(border_color="#bfdbfe", border_width=2) if self.drop_box.winfo_exists() else None)
+            except Exception:
+                pass
         # ป้องกันโปรแกรมเด้ง: ส่งต่อการประมวลผลผ่าน event loop เพื่อคืนการควบคุมให้ Windows WNDPROC ก่อน
         self.after(20, lambda p=list(files): self._handle_dropped_files_safe(p))
 
@@ -5456,7 +5572,12 @@ class FingerprintImportDialog(ctk.CTkToplevel):
                     if isinstance(f, bytes):
                         f = f.decode('utf-8', errors='ignore')
                 path_str = os.path.normpath(str(f).strip().strip('"').strip("'"))
-                if os.path.isfile(path_str) and path_str.lower().endswith(('.csv', '.xlsx', '.xls', '.txt')):
+                if os.path.isdir(path_str):
+                    for root_dir, _, filenames in os.walk(path_str):
+                        for fname in filenames:
+                            if fname.lower().endswith(('.csv', '.xlsx', '.xls', '.txt')) and not fname.startswith('~$'):
+                                valid_files.append(os.path.join(root_dir, fname))
+                elif os.path.isfile(path_str) and path_str.lower().endswith(('.csv', '.xlsx', '.xls', '.txt')):
                     valid_files.append(path_str)
             if valid_files:
                 self.add_files(valid_files)
@@ -6390,86 +6511,6 @@ class UpdateDialog(ctk.CTkToplevel):
 # -------------------------------------------------------------
 
 
-# -------------------------------------------------------------
-# Native Windows 64-bit / 32-bit Robust Drag & Drop Engine (Unicode / Thai Safe)
-# -------------------------------------------------------------
-import ctypes
-from ctypes import wintypes
-
-_NATIVE_DND_HOOK_REFS = []
-
-def hook_native_drop(widget, callback):
-    """
-    ลงทะเบียน Win32 Drag & Drop แบบ Native 64-bit รองรับ Unicode / ภาษาไทย 100%
-    แก้ปัญหา windnd access violation บน Python 3.14 ได้อย่างเด็ดขาด
-    """
-    if not widget:
-        return False
-    try:
-        hwnd = widget.winfo_id() if hasattr(widget, 'winfo_id') else widget
-    except Exception:
-        return False
-
-    try:
-        user32 = ctypes.windll.user32
-        shell32 = ctypes.windll.shell32
-        GWL_WNDPROC = -4
-        WM_DROPFILES = 0x0233
-
-        # UIPI Message Filter Bypass
-        for msg_id in (0x0233, 0x004A, 0x0049):
-            try:
-                user32.ChangeWindowMessageFilter(msg_id, 1)
-            except Exception:
-                pass
-
-        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-        user32.GetWindowLongPtrW.restype = ctypes.c_void_p
-
-        WNDPROC = ctypes.WINFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-
-        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, WNDPROC]
-        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
-
-        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        user32.CallWindowProcW.restype = wintypes.LPARAM
-
-        shell32.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
-        shell32.DragQueryFileW.argtypes = [wintypes.WPARAM, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT]
-        shell32.DragQueryFileW.restype = wintypes.UINT
-        shell32.DragFinish.argtypes = [wintypes.WPARAM]
-
-        old_proc = user32.GetWindowLongPtrW(hwnd, GWL_WNDPROC)
-        if not old_proc:
-            return False
-
-        def _wndproc(h, msg, wp, lp):
-            if msg == WM_DROPFILES:
-                try:
-                    count = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
-                    file_list = []
-                    buf = ctypes.create_unicode_buffer(1024)
-                    for i in range(count):
-                        shell32.DragQueryFileW(wp, i, buf, 1024)
-                        file_list.append(buf.value)
-                    shell32.DragFinish(wp)
-                    if file_list and callback:
-                        callback(file_list)
-                except Exception as e:
-                    print("Error handling drop files:", e)
-                return 0
-            return user32.CallWindowProcW(old_proc, h, msg, wp, lp)
-
-        c_proc = WNDPROC(_wndproc)
-        _NATIVE_DND_HOOK_REFS.append(c_proc)
-        user32.SetWindowLongPtrW(hwnd, GWL_WNDPROC, c_proc)
-        shell32.DragAcceptFiles(hwnd, True)
-        return True
-    except Exception as e:
-        print("hook_native_drop error:", e)
-        return False
-
-
 class ModernCustomTkinterApp:
     def __init__(self, root):
         self.root = root
@@ -6660,25 +6701,23 @@ class ModernCustomTkinterApp:
         self.root.after(duration_ms, _fade_out)
 
     def _enable_drag_and_drop(self):
-        """เปิดใช้งานระบบ Drag & Drop ลากไฟล์มาวางบนหน้าต่างและ Dropzone (Native 64-bit Engine)"""
+        """เปิดใช้งานระบบ Drag & Drop ลากไฟล์มาวางบนหน้าต่างและ Dropzone (Native 64-bit Recursive Hook)"""
         self.dnd_enabled = False
         try:
-            def _hook_w(w):
+            self.root.update_idletasks()
+            def _hook_tree(w, callback):
                 if not w:
                     return
-                hook_native_drop(w, self.on_files_dropped)
+                hook_native_drop(w, callback)
                 if hasattr(w, '_canvas') and w._canvas:
-                    hook_native_drop(w._canvas, self.on_files_dropped)
+                    hook_native_drop(w._canvas, callback)
+                try:
+                    for ch in w.winfo_children():
+                        _hook_tree(ch, callback)
+                except Exception:
+                    pass
 
-            _hook_w(self.root)
-            if hasattr(self, 'dropzone_box'):
-                _hook_w(self.dropzone_box)
-            if hasattr(self, 'card_file_main'):
-                _hook_w(self.card_file_main)
-            if hasattr(self, 'card_file_appr'):
-                _hook_w(self.card_file_appr)
-            if hasattr(self, 'card_file_att'):
-                _hook_w(self.card_file_att)
+            _hook_tree(self.root, self.on_files_dropped)
             self.dnd_enabled = True
         except Exception as e:
             print("Drag and drop init error:", e)
