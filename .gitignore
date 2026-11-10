@@ -6,3 +6,5 @@ __pycache__/
 *.exe.new
 *.zip
 .agents/
+*.exe.old
+*.old
