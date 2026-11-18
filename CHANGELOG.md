@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.6] - 2026-11-18 (Google Drive Auto-Updater & Holiday Anomaly Skip Options)
+
+### Added
+- **Google Drive Auto-Updater (`auto_updater.py` & `app.py`):**
+  - ย้ายระบบตรวจสอบเวอร์ชันและดาวน์โหลดอัปเดตอัตโนมัติจาก GitHub (ที่ถูกบล็อก) มาเป็น **Google Drive** เต็มรูปแบบ (`https://drive.google.com/drive/folders/1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8`)
+  - รองรับทั้ง **ลิงก์โฟลเดอร์ Google Drive**, **ลิงก์ `version.json`**, และ **ลิงก์ไฟล์ `.exe` / `.zip` โดยตรง** โดยไม่ต้องให้เครื่องลูกข่ายล็อกอิน Google Account
+  - รองรับการดาวน์โหลดไฟล์ขนาดใหญ่ (>100 MB) ผ่านหน้า Virus Scan Warning ของ Google Drive พร้อมตรวจเช็ค Magic Header (`MZ`/`PK`), SHA-256 และคงระบบ Atomic Rollback 6 ขั้นตอนครบถ้วน
+  - แสดงคำแนะนำขั้นตอนเปิดสิทธิ์แชร์อัตโนมัติเมื่อโฟลเดอร์ยังไม่ได้ตั้งเป็น "ทุกคนที่มีลิงก์สามารถดูได้"
+- **Holiday & Sunday Skip Options in Anomaly Analyzer (`⚠️ ตรวจเวลา`):**
+  - เพิ่ม 2 ตัวเลือกแบบแยกอิสระในหน้าต่างตรวจเวลา/กรอกชีท `'ไม่มีแจ้งในระบบ'`:
+    - `☑ ไม่นับวันอาทิตย์ (ปกติไม่รับใบแจ้งฯ)` *(ค่าเริ่มต้น: เปิด)*
+    - `☑ ไม่นับวันหยุดบริษัท (นักขัตฤกษ์)` *(ค่าเริ่มต้น: เปิด)*
+  - จดจำค่าที่เลือกลงใน `settings.json` และส่งต่อเข้าสู่ทั้งการกรอกลงชีท `'ไม่มีแจ้งในระบบ'` ด้วยตนเองและการอัปเดตอัตโนมัติหลังประมวลผลหลัก
+  - แสดงป้ายจำนวนรายการวันอาทิตย์/วันหยุดบริษัทที่คัดกรองออกแบบ Real-time พร้อมอัปเดต KPI และ Health Gauge ทันที
+
+---
+
 ## [1.3.0] - 2026-11-06 (Batch Fingerprint Importer & Direct Ingestion)
 
 ### Added

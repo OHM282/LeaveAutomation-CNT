@@ -61,11 +61,17 @@ from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
 from cntiweb_dialog import CNTIWEBSyncDialog
 from auto_updater import (
+    DEFAULT_GDRIVE_SOURCE,
     verify_exe_integrity,
     verify_zip_integrity,
     extract_exe_from_zip,
     build_powershell_updater_script,
-    execute_powershell_updater
+    execute_powershell_updater,
+    parse_version_tuple,
+    is_newer_version,
+    check_gdrive_update,
+    download_gdrive_file_with_progress,
+    parse_gdrive_source
 )
 from fluent_ui import (
     FluentDesignTokens,
@@ -75,9 +81,8 @@ from fluent_ui import (
     GameSplashScreen
 )
 
-# ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration)
-APP_VERSION = "1.4.5"
-DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
+# ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - Google Drive)
+APP_VERSION = "1.4.6"
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -4432,15 +4437,38 @@ class AnalyticsDialog(ctk.CTkToplevel):
 # ระบบวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Smart Anomaly Analyzer)
 # -------------------------------------------------------------
 
-def analyze_attendance_anomalies(main_source, col_config=None):
+def _resolve_anomaly_skip_flags(col_config=None, skip_sunday=None, skip_holiday=None):
+    """คืนค่า (skip_sunday, skip_holiday) จาก args -> col_config -> settings.json (ค่าเริ่มต้น True ทั้งคู่)"""
+    saved = None
+    cfg = col_config if isinstance(col_config, dict) else {}
+    if skip_sunday is None:
+        if 'skip_anomaly_sunday' in cfg:
+            skip_sunday = bool(cfg['skip_anomaly_sunday'])
+        else:
+            saved = load_app_settings() or {}
+            skip_sunday = bool(saved.get('skip_anomaly_sunday', True))
+    if skip_holiday is None:
+        if 'skip_anomaly_holiday' in cfg:
+            skip_holiday = bool(cfg['skip_anomaly_holiday'])
+        else:
+            if saved is None:
+                saved = load_app_settings() or {}
+            skip_holiday = bool(saved.get('skip_anomaly_holiday', True))
+    return bool(skip_sunday), bool(skip_holiday)
+
+
+def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None, skip_holiday=None):
     """
     วิเคราะห์ข้อมูลสแกนดิบและเวลาทำงานในทุกชีท เพื่อหาความผิดปกติ:
     1. missing_punch: สแกนขาเดียว (มีเฉพาะเข้า หรือมีเฉพาะออก)
     2. unrecorded_absence: ขาดงานโดยไม่แจ้ง (วันทำงานปกติ ไม่มีสแกน และไม่มีข้อมูลการลา)
 
+    พารามิเตอร์ skip_sunday / skip_holiday: หากเป็น True จะข้ามวันอาทิตย์หรือวันหยุดบริษัท (ปกติ HR ไม่รับใบแจ้งฯ)
     รองรับทั้ง main_source เป็น filepath (str) หรือ openpyxl.Workbook
     จัดกลุ่มตามชื่อพนักงาน และเรียงตามลำดับวันที่โดยอัตโนมัติ (หาก 1 คนมีหลายวัน จะเรียงติดกัน)
     """
+    skip_sun, skip_hol = _resolve_anomaly_skip_flags(col_config, skip_sunday, skip_holiday)
+
     if isinstance(main_source, str):
         if not main_source or not os.path.exists(main_source):
             return {'success': False, 'error': 'ไม่พบไฟล์รายงาน STAFF TIME'}
@@ -4504,6 +4532,9 @@ def analyze_attendance_anomalies(main_source, col_config=None):
         ws = wb[sheet_name]
         is_holiday, h_name = is_company_holiday(dt, ws)
         is_sunday = (dt.weekday() == 6)
+
+        if (skip_sun and is_sunday) or (skip_hol and is_holiday):
+            continue
 
         for r in range(start_row, ws.max_row + 1):
             emp_id = str(ws[f"{emp_id_col}{r}"].value or '').strip()
@@ -4590,7 +4621,10 @@ def analyze_attendance_anomalies(main_source, col_config=None):
                     'item': 'ลืมสแกนออก',
                     'note': note,
                     'detail': detail,
-                    'action_needed': action
+                    'action_needed': action,
+                    'is_sunday': is_sunday,
+                    'is_holiday': is_holiday,
+                    'holiday_name': h_name or ''
                 })
                 counts['missing_punch'] += 1
                 counts['total'] += 1
@@ -4614,7 +4648,10 @@ def analyze_attendance_anomalies(main_source, col_config=None):
                     'item': 'ลืมสแกนเข้า',
                     'note': note,
                     'detail': detail,
-                    'action_needed': action
+                    'action_needed': action,
+                    'is_sunday': is_sunday,
+                    'is_holiday': is_holiday,
+                    'holiday_name': h_name or ''
                 })
                 counts['missing_punch'] += 1
                 counts['total'] += 1
@@ -4635,7 +4672,10 @@ def analyze_attendance_anomalies(main_source, col_config=None):
                     'item': 'ไม่พบสแกนและไม่ลา',
                     'note': 'ไม่พบสแกนนิ้วและไม่มีบันทึกการลา',
                     'detail': 'ไม่พบสแกนนิ้วในระบบ และไม่มีบันทึกข้อมูลการลาในตาราง',
-                    'action_needed': 'ตรวจสอบว่าพนักงานขาดงาน หรือยังไม่ได้บันทึกใบลาที่ได้รับอนุมัติ'
+                    'action_needed': 'ตรวจสอบว่าพนักงานขาดงาน หรือยังไม่ได้บันทึกใบลาที่ได้รับอนุมัติ',
+                    'is_sunday': False,
+                    'is_holiday': False,
+                    'holiday_name': ''
                 })
                 counts['unrecorded_absence'] += 1
                 counts['total'] += 1
@@ -4651,11 +4691,13 @@ def analyze_attendance_anomalies(main_source, col_config=None):
     return {
         'success': True,
         'counts': counts,
-        'anomalies': anomalies
+        'anomalies': anomalies,
+        'skip_sunday': skip_sun,
+        'skip_holiday': skip_hol
     }
 
 
-def populate_unrecorded_sheet_in_workbook(wb, anomalies=None, filename="", col_config=None, create_sheet=True):
+def populate_unrecorded_sheet_in_workbook(wb, anomalies=None, filename="", col_config=None, create_sheet=True, skip_sunday=None, skip_holiday=None):
     """
     กรอกข้อมูลพนักงานที่ไม่มีการแจ้งออนไลน์ลงในชีท 'ไม่มีแจ้งในระบบ' ของ openpyxl.Workbook
     จัดกลุ่มตามชื่อพนักงาน (หาก 1 คนมีหลายวัน จะเรียงติดกันตามลำดับวันที่)
@@ -4670,7 +4712,7 @@ def populate_unrecorded_sheet_in_workbook(wb, anomalies=None, filename="", col_c
         ws = wb[sheet_name]
 
     if anomalies is None:
-        res = analyze_attendance_anomalies(wb, col_config=col_config)
+        res = analyze_attendance_anomalies(wb, col_config=col_config, skip_sunday=skip_sunday, skip_holiday=skip_holiday)
         anomalies = res.get('anomalies', [])
 
     # 1. ปลดการ merge เซลล์เก่าในแถว 3 ขึ้นไป คอลัมน์ 1-7 เพื่อไม่ให้ติด MergedCell read-only
@@ -4795,7 +4837,7 @@ def populate_unrecorded_sheet_in_workbook(wb, anomalies=None, filename="", col_c
     return True
 
 
-def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=None, create_sheet=True):
+def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=None, create_sheet=True, skip_sunday=None, skip_holiday=None):
     """
     กรอกข้อมูลพนักงานที่ไม่มีการแจ้งออนไลน์ลงในชีท 'ไม่มีแจ้งในระบบ'
     target: สามารถเป็น filepath (str) หรือ openpyxl.Workbook
@@ -4810,7 +4852,9 @@ def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=Non
             anomalies=anomalies,
             filename=os.path.basename(target),
             col_config=col_config,
-            create_sheet=create_sheet
+            create_sheet=create_sheet,
+            skip_sunday=skip_sunday,
+            skip_holiday=skip_holiday
         )
         out_file = save_path or target
         wb.save(out_file)
@@ -4821,7 +4865,9 @@ def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=Non
             target,
             anomalies=anomalies,
             col_config=col_config,
-            create_sheet=create_sheet
+            create_sheet=create_sheet,
+            skip_sunday=skip_sunday,
+            skip_holiday=skip_holiday
         )
         return {'success': True, 'workbook': target, 'count': len(anomalies) if anomalies is not None else 0}
     return {'success': False, 'error': 'target ไม่ถูกต้อง'}
@@ -4829,11 +4875,14 @@ def fill_unrecorded_sheet(target, anomalies=None, col_config=None, save_path=Non
 
 class AnomalyDialog(ctk.CTkToplevel):
     """หน้าต่างแสดงผลการวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Senior-Friendly Bento Edition)"""
-    def __init__(self, parent, main_file, col_config=None, icon_path=None):
+    def __init__(self, parent, main_file, col_config=None, icon_path=None, skip_sunday=True, skip_holiday=True, on_options_changed=None):
         super().__init__(parent)
         self.parent = parent
         self.main_file = main_file
         self.col_config = col_config
+        self.skip_sunday = bool(skip_sunday)
+        self.skip_holiday = bool(skip_holiday)
+        self.on_options_changed = on_options_changed
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
@@ -4849,7 +4898,10 @@ class AnomalyDialog(ctk.CTkToplevel):
 
         self.active_filter = "all"
         self.search_query = ""
+        self.all_raw_anomalies = []
         self.anomalies_data = []
+        self.excluded_sunday_count = 0
+        self.excluded_holiday_count = 0
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
@@ -4907,6 +4959,67 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.bar_bg = ctk.CTkFrame(self.gauge_frame, fg_color="#e2e8f0", height=18, corner_radius=9)
         self.bar_bg.pack(fill="x", padx=16, pady=(0, 12))
         self.bar_bg.pack_propagate(False)
+
+        # 2.8 Holiday & Sunday Skip Options Strip (ปกติไม่รับใบแจ้งในวันอาทิตย์และวันหยุดบริษัท)
+        opt_frame = ctk.CTkFrame(self, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
+        opt_frame.pack(fill="x", padx=18, pady=(0, 6))
+
+        opt_row = ctk.CTkFrame(opt_frame, fg_color="transparent")
+        opt_row.pack(fill="x", padx=16, pady=8)
+
+        lbl_opt_title = ctk.CTkLabel(
+            opt_row,
+            text="🗓️ ตัวเลือก:",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            text_color="#0f172a"
+        )
+        lbl_opt_title.pack(side="left", padx=(0, 12))
+
+        self.var_skip_sunday = ctk.BooleanVar(value=self.skip_sunday)
+        self.chk_skip_sunday = ctk.CTkCheckBox(
+            opt_row,
+            text="ไม่นับวันอาทิตย์ (ปกติไม่รับใบแจ้งฯ)",
+            variable=self.var_skip_sunday,
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
+            text_color="#1e293b",
+            fg_color="#1d4ed8",
+            hover_color="#1e40af",
+            border_color="#64748b",
+            checkbox_width=24,
+            checkbox_height=24,
+            corner_radius=6,
+            command=self.on_day_filter_changed
+        )
+        self.chk_skip_sunday.pack(side="left", padx=(0, 18))
+
+        self.var_skip_holiday = ctk.BooleanVar(value=self.skip_holiday)
+        self.chk_skip_holiday = ctk.CTkCheckBox(
+            opt_row,
+            text="ไม่นับวันหยุดบริษัท (นักขัตฤกษ์)",
+            variable=self.var_skip_holiday,
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
+            text_color="#1e293b",
+            fg_color="#059669",
+            hover_color="#047857",
+            border_color="#64748b",
+            checkbox_width=24,
+            checkbox_height=24,
+            corner_radius=6,
+            command=self.on_day_filter_changed
+        )
+        self.chk_skip_holiday.pack(side="left", padx=(0, 12))
+
+        self.lbl_excluded_badge = ctk.CTkLabel(
+            opt_row,
+            text="",
+            font=ctk.CTkFont(family=self.font_family_bold, size=16),
+            fg_color="#f1f5f9",
+            text_color="#475569",
+            corner_radius=8,
+            height=32,
+            padx=12
+        )
+        self.lbl_excluded_badge.pack(side="right")
 
         # 3. Filter & Controls Bar
         ctrl_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -4993,7 +5106,7 @@ class AnomalyDialog(ctk.CTkToplevel):
             bot_bar,
             text="กำลังโหลดข้อมูลการวิเคราะห์...",
             font=ctk.CTkFont(family=self.font_family_bold, size=18),
-            text_color="#475569"
+            text_color=("#475569", "#CBD5E1")
         )
         self.lbl_status.pack(side="left")
 
@@ -5011,6 +5124,8 @@ class AnomalyDialog(ctk.CTkToplevel):
         btn_close.pack(side="right")
 
         # ผูก Tooltip (UI/UX Pro Max)
+        add_tooltip(self.chk_skip_sunday, "เมื่อติ๊กเลือก จะไม่นับรายชื่อผู้ลืมสแกนในวันอาทิตย์ (เนื่องจากปกติไม่รับใบแจ้งเวลาวันอาทิตย์)")
+        add_tooltip(self.chk_skip_holiday, "เมื่อติ๊กเลือก จะไม่นับรายชื่อผู้ลืมสแกนในวันหยุดบริษัท/นักขัตฤกษ์ (เนื่องจากปกติไม่รับใบแจ้งเวลาวันหยุด)")
         add_tooltip(self.btn_f_all, "แสดงรายการความผิดปกติทั้งหมดที่ตรวจพบ")
         add_tooltip(self.btn_f_punch, "กรองเฉพาะพนักงานที่มีสแกนนิ้วเพียงขาเดียว (ขาดเช้าหรือขาดเย็น)")
         add_tooltip(self.btn_f_absent, "กรองเฉพาะพนักงานที่ไม่มีสแกนนิ้วเลย และไม่ได้ลงวันลา")
@@ -5029,18 +5144,72 @@ class AnomalyDialog(ctk.CTkToplevel):
         return lbl_v
 
     def load_data(self):
-        res = analyze_attendance_anomalies(self.main_file, self.col_config)
+        # โหลดรายการทั้งหมดแบบไม่กรองก่อน เพื่อให้สลับตัวเลือกวันอาทิตย์/วันหยุดได้ทันทีโดยไม่ต้องโหลด Excel ซ้ำ
+        res = analyze_attendance_anomalies(self.main_file, self.col_config, skip_sunday=False, skip_holiday=False)
         if not res.get('success'):
             messagebox.showerror("เกิดข้อผิดพลาด", res.get('error', 'ไม่สามารถวิเคราะห์ข้อมูลได้'))
             self.destroy()
             return
 
-        counts = res.get('counts', {})
-        self.anomalies_data = res.get('anomalies', [])
+        self.all_raw_anomalies = res.get('anomalies', [])
+        self.apply_day_filters()
 
-        total = counts.get('total', 0)
-        missing_punch = counts.get('missing_punch', 0)
-        unrecorded = counts.get('unrecorded_absence', 0)
+    def on_day_filter_changed(self):
+        self.skip_sunday = bool(self.var_skip_sunday.get())
+        self.skip_holiday = bool(self.var_skip_holiday.get())
+        if self.on_options_changed:
+            try:
+                self.on_options_changed(self.skip_sunday, self.skip_holiday)
+            except Exception:
+                pass
+        self.apply_day_filters()
+
+    def apply_day_filters(self):
+        filtered_by_day = []
+        excl_sun = 0
+        excl_hol = 0
+
+        for item in self.all_raw_anomalies:
+            is_sun = bool(item.get('is_sunday', False))
+            is_hol = bool(item.get('is_holiday', False))
+            if (self.skip_sunday and is_sun) or (self.skip_holiday and is_hol):
+                if self.skip_sunday and is_sun:
+                    excl_sun += 1
+                elif self.skip_holiday and is_hol:
+                    excl_hol += 1
+                continue
+            filtered_by_day.append(item)
+
+        self.anomalies_data = filtered_by_day
+        self.excluded_sunday_count = excl_sun
+        self.excluded_holiday_count = excl_hol
+        total_excl = excl_sun + excl_hol
+
+        if hasattr(self, 'lbl_excluded_badge'):
+            if total_excl > 0:
+                self.lbl_excluded_badge.configure(
+                    text=f"คัดกรองวันหยุดออกแล้ว: {total_excl:,} รายการ",
+                    fg_color="#dbeafe",
+                    text_color="#1e40af"
+                )
+            else:
+                has_any_hol_or_sun = any(a.get('is_sunday') or a.get('is_holiday') for a in self.all_raw_anomalies)
+                if not self.skip_sunday and not self.skip_holiday and has_any_hol_or_sun:
+                    self.lbl_excluded_badge.configure(
+                        text="กำลังแสดงรวมวันหยุดด้วย",
+                        fg_color="#fef3c7",
+                        text_color="#92400e"
+                    )
+                else:
+                    self.lbl_excluded_badge.configure(
+                        text="ไม่พบรายการในวันอาทิตย์/วันหยุด",
+                        fg_color="#f1f5f9",
+                        text_color="#64748b"
+                    )
+
+        total = len(self.anomalies_data)
+        missing_punch = sum(1 for a in self.anomalies_data if a.get('category') == 'missing_punch')
+        unrecorded = sum(1 for a in self.anomalies_data if a.get('category') == 'unrecorded_absence')
 
         self.lbl_kpi_total.configure(text=f"{total:,} จุด")
         self.lbl_kpi_punch.configure(text=f"{missing_punch:,} คน")
@@ -5069,7 +5238,7 @@ class AnomalyDialog(ctk.CTkToplevel):
                 f_a.place(relx=w_punch, rely=0, relwidth=w_absent, relheight=1.0)
         else:
             self.lbl_gauge_pct.configure(
-                text="ข้อมูลเวลาทำงานถูกต้องสมบูรณ์ 100% (ไม่พบจุดผิดปกติ)",
+                text="ข้อมูลเวลาทำงานถูกต้องสมบูรณ์ 100% (ไม่พบจุดผิดปกติในวันทำงาน)",
                 text_color="#15803d"
             )
             f_ok = ctk.CTkFrame(self.bar_bg, fg_color="#16a34a", corner_radius=7, height=14)
@@ -5140,9 +5309,16 @@ class AnomalyDialog(ctk.CTkToplevel):
             is_punch = (item['category'] == 'missing_punch')
             badge_bg = "#fef2f2" if is_punch else "#fff7ed"
             badge_fg = "#b91c1c" if is_punch else "#c2410c"
+            badge_label = item['category_desc']
+            if item.get('is_holiday'):
+                badge_label += " (วันหยุดบริษัท)"
+                badge_bg, badge_fg = "#fef3c7", "#92400e"
+            elif item.get('is_sunday'):
+                badge_label += " (วันอาทิตย์)"
+                badge_bg, badge_fg = "#fef3c7", "#92400e"
             badge = ctk.CTkLabel(
                 top_row,
-                text=f"  {item['category_desc']}  ",
+                text=f"  {badge_label}  ",
                 font=ctk.CTkFont(family=self.font_family_bold, size=16),
                 fg_color=badge_bg,
                 text_color=badge_fg,
@@ -5177,17 +5353,29 @@ class AnomalyDialog(ctk.CTkToplevel):
             messagebox.showerror("ข้อผิดพลาด", "ไม่พบไฟล์รายงาน STAFF TIME สำหรับดำเนินการ", parent=self)
             return
 
+        excl_total = self.excluded_sunday_count + self.excluded_holiday_count
         if not self.anomalies_data:
-            messagebox.showinfo("ไม่มีข้อมูล", "ไม่พบข้อมูลความผิดปกติ หรือข้อมูลการลงเวลาถูกต้องครบถ้วนสมบูรณ์ 100%", parent=self)
-            return
-
-        confirm = messagebox.askyesno(
-            "ยืนยันการกรอกข้อมูล",
-            f"ระบบจะกรอกรายชื่อผู้ไม่มีการแจ้งออนไลน์ ({len(self.anomalies_data):,} รายการ) ลงในชีท 'ไม่มีแจ้งในระบบ' ของไฟล์:\n{os.path.basename(self.main_file)}\n\n(หาก 1 คนมีหลายวัน ระบบจัดเรียงชื่อให้อยู่ติดกันตามลำดับวันที่อัตโนมัติ)\n\nต้องการดำเนินการต่อหรือไม่?",
-            parent=self
-        )
-        if not confirm:
-            return
+            if excl_total > 0:
+                confirm_clear = messagebox.askyesno(
+                    "อัปเดตชีท 'ไม่มีแจ้งในระบบ'",
+                    f"ไม่พบรายการผิดปกติในวันทำงานปกติ (คัดกรองวันอาทิตย์/วันหยุดบริษัทออก {excl_total:,} รายการแล้ว)\n\n"
+                    f"ต้องการอัปเดตล้างรายการในชีท 'ไม่มีแจ้งในระบบ' ของไฟล์ {os.path.basename(self.main_file)} ให้เป็นปัจจุบันหรือไม่?",
+                    parent=self
+                )
+                if not confirm_clear:
+                    return
+            else:
+                messagebox.showinfo("ไม่มีข้อมูล", "ไม่พบข้อมูลความผิดปกติ หรือข้อมูลการลงเวลาถูกต้องครบถ้วนสมบูรณ์ 100%", parent=self)
+                return
+        else:
+            excl_note = f"\n(คัดกรองวันอาทิตย์และวันหยุดบริษัทออกแล้ว {excl_total:,} รายการ)" if excl_total > 0 else ""
+            confirm = messagebox.askyesno(
+                "ยืนยันการกรอกข้อมูล",
+                f"ระบบจะกรอกรายชื่อผู้ไม่มีการแจ้งออนไลน์ ({len(self.anomalies_data):,} รายการ) ลงในชีท 'ไม่มีแจ้งในระบบ' ของไฟล์:\n{os.path.basename(self.main_file)}{excl_note}\n\n(หาก 1 คนมีหลายวัน ระบบจัดเรียงชื่อให้อยู่ติดกันตามลำดับวันที่อัตโนมัติ)\n\nต้องการดำเนินการต่อหรือไม่?",
+                parent=self
+            )
+            if not confirm:
+                return
 
         try:
             res = fill_unrecorded_sheet(self.main_file, anomalies=self.anomalies_data, col_config=self.col_config)
@@ -5767,132 +5955,26 @@ class FingerprintImportDialog(ctk.CTkToplevel):
             messagebox.showerror("เกิดข้อผิดพลาด", res.get('error', 'ไม่สามารถบันทึกข้อมูลได้'), parent=self)
 
 # -------------------------------------------------------------
-# ระบบอัปเดตโปรแกรมอัตโนมัติผ่าน GitHub Releases (Auto-Updater)
+# ระบบอัปเดตโปรแกรมอัตโนมัติผ่าน Google Drive (Auto-Updater)
 # -------------------------------------------------------------
 
-def parse_version_tuple(v_str):
-    """แปลงข้อความเวอร์ชัน เช่น 'v1.2.3' เป็น tuple ตัวเลข (1, 2, 3)"""
-    nums = re.findall(r'\d+', str(v_str))
-    if not nums:
-        return (0, 0, 0)
-    return tuple(int(x) for x in nums)
-
-
-def is_newer_version(remote_ver, local_ver):
-    """ส่งคืน True หาก remote_ver ใหม่กว่า local_ver"""
-    r_parts = parse_version_tuple(remote_ver)
-    l_parts = parse_version_tuple(local_ver)
-    max_len = max(len(r_parts), len(l_parts))
-    r_padded = r_parts + (0,) * (max_len - len(r_parts))
-    l_padded = l_parts + (0,) * (max_len - len(l_parts))
-    return r_padded > l_padded
-
-
-def check_github_update(repo_name, current_version=APP_VERSION):
-    """
-    ตรวจสอบเวอร์ชันล่าสุดจาก GitHub Releases API
-    Returns dict สรุปข้อมูลเวอร์ชัน, ลิงก์ดาวน์โหลด และ changelog
-    """
-    repo = (repo_name or "").strip().strip("/")
-    if not repo or "/" not in repo:
-        return {
-            'success': False,
-            'error_msg': f"รูปแบบชื่อ GitHub Repository ไม่ถูกต้อง ('{repo}') ต้องเป็น 'owner/repo' เช่น 'OHM282/LeaveAutomation-CNT'"
-        }
-
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": f"LeaveAutomation-Updater/{current_version}",
-            "Accept": "application/vnd.github.v3+json"
-        }
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=12) as response:
-            raw_data = response.read().decode("utf-8")
-            data = json.loads(raw_data)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return {
-                'success': False,
-                'error_msg': f"ไม่พบ Release บน GitHub สำหรับ '{repo}' (404 Not Found)\nโปรดตรวจสอบว่าได้สร้าง Release และแนบไฟล์บน GitHub แล้ว หรือระบุชื่อ Repo ถูกต้อง"
-            }
-        elif e.code == 403:
-            return {
-                'success': False,
-                'error_msg': "GitHub API ติดการจำกัดจำนวนครั้ง (Rate Limit) กรุณารอสักครู่แล้วลองใหม่"
-            }
-        else:
-            return {
-                'success': False,
-                'error_msg': f"GitHub API ส่งรหัสข้อผิดพลาด HTTP {e.code}: {e.reason}"
-            }
-    except Exception as e:
-        return {
-            'success': False,
-            'error_msg': f"ไม่สามารถเชื่อมต่ออินเทอร์เน็ตหรือ GitHub ได้ ({str(e)})"
-        }
-
-    tag_name = data.get("tag_name", "").strip()
-    release_name = data.get("name", "") or tag_name
-    body = data.get("body", "") or "ไม่มีบันทึกการเปลี่ยนแปลง (No changelog provided)"
-    published_at = data.get("published_at", "")
-
-    # ตรวจสอบว่าเวอร์ชันใหม่กว่าหรือไม่
-    update_avail = is_newer_version(tag_name, current_version)
-
-    # ค้นหาไฟล์ Asset (.exe ก่อน, ตามด้วย .zip)
-    assets = data.get("assets", [])
-    target_asset = None
-    for a in assets:
-        name = a.get("name", "").lower()
-        if name.endswith(".exe"):
-            target_asset = a
-            break
-
-    if not target_asset:
-        for a in assets:
-            name = a.get("name", "").lower()
-            if name.endswith(".zip"):
-                target_asset = a
-                break
-
-    asset_url = target_asset.get("browser_download_url", "") if target_asset else ""
-    asset_name = target_asset.get("name", "") if target_asset else ""
-    asset_size = target_asset.get("size", 0) if target_asset else 0
-
-    return {
-        'success': True,
-        'tag_name': tag_name,
-        'release_name': release_name,
-        'published_at': published_at,
-        'body': body,
-        'update_available': update_avail,
-        'asset_url': asset_url,
-        'asset_name': asset_name,
-        'asset_size': asset_size,
-        'error_msg': ""
-    }
-
-
 class UpdateDialog(ctk.CTkToplevel):
-    def __init__(self, parent, current_version=APP_VERSION, github_repo=DEFAULT_GITHUB_REPO, icon_path=None, on_repo_save=None):
+    def __init__(self, parent, current_version=APP_VERSION, gdrive_source=DEFAULT_GDRIVE_SOURCE, icon_path=None, on_source_save=None):
         super().__init__(parent)
         self.parent = parent
         self.current_version = current_version
-        self.github_repo = github_repo
+        self.gdrive_source = gdrive_source or DEFAULT_GDRIVE_SOURCE
         self.icon_path = icon_path
-        self.on_repo_save = on_repo_save
+        self.on_source_save = on_source_save
         self.font_family = DEFAULT_UI_FONT
 
         self.release_data = None
         self.is_downloading = False
         self.is_cancelled = False
 
-        self.title("ระบบตรวจสอบและอัปเดตโปรแกรม (Auto-Updater)")
-        center_window(self, 720, 640, parent)
-        self.minsize(680, 580)
+        self.title("ระบบตรวจสอบและอัปเดตโปรแกรมผ่าน Google Drive (Auto-Updater)")
+        center_window(self, 780, 730, parent)
+        self.minsize(720, 620)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -5907,19 +5989,30 @@ class UpdateDialog(ctk.CTkToplevel):
         self.lift()
         self.focus_force()
         self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
-        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         # เริ่มตรวจสอบเวอร์ชันอัตโนมัติเมื่อเปิดหน้าต่าง
         self.after(300, self.start_check_update)
 
+    def _on_close(self):
+        self.is_cancelled = True
+        self.destroy()
+
+    def _safe_after(self, fn):
+        try:
+            if self.winfo_exists():
+                self.after(0, fn)
+        except Exception:
+            pass
+
     def setup_ui(self):
-        # แถบหัวเรื่องสีฟ้า Google Blue
+        # แถบหัวเรื่อง
         header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=80)
         header.pack(fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
-            text="ระบบอัปเดตโปรแกรมอัตโนมัติ (Live Auto-Updater)",
+            text="ระบบอัปเดตโปรแกรมอัตโนมัติผ่าน Google Drive (Live Auto-Updater)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY
         )
@@ -5927,7 +6020,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
         lbl_sub = ctk.CTkLabel(
             header,
-            text="ตรวจสอบและติดตั้งเวอร์ชันใหม่ล่าสุดจาก GitHub Releases (OHM282/LeaveAutomation-CNT)",
+            text="ตรวจสอบและดาวน์โหลดเวอร์ชันใหม่ล่าสุดจาก Google Drive (รองรับลิงก์โฟลเดอร์, version.json และไฟล์ติดตั้งโดยตรง)",
             font=ctk.CTkFont(family=self.font_family, size=13),
             text_color=COLOR_TEXT_SECONDARY
         )
@@ -5937,14 +6030,14 @@ class UpdateDialog(ctk.CTkToplevel):
         scroll.pack(fill="both", expand=True, padx=16, pady=10)
 
         # -------------------------------------------------------------
-        # CARD 1: ข้อมูลเวอร์ชันและคลังโค้ด GitHub
+        # CARD 1: ข้อมูลเวอร์ชันและแหล่งอัปเดต Google Drive
         # -------------------------------------------------------------
         c1 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
         c1.pack(fill="x", pady=(0, 12))
 
         lbl_c1_t = ctk.CTkLabel(
             c1,
-            text="ข้อมูลเวอร์ชันและคลังโค้ด (GitHub Repository)",
+            text="ข้อมูลเวอร์ชันและแหล่งดาวน์โหลด (Google Drive Update Source)",
             font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"),
             text_color="#1e293b"
         )
@@ -5965,19 +6058,22 @@ class UpdateDialog(ctk.CTkToplevel):
         )
         badge_v1.pack(side="left", padx=8)
 
-        # แถว GitHub Repo
+        # แถว Google Drive URL / Folder ID
         row_repo = ctk.CTkFrame(c1, fg_color="transparent")
         row_repo.pack(fill="x", padx=16, pady=6)
-        lbl_rp = ctk.CTkLabel(row_repo, text="GitHub Repo:", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#334155")
+        lbl_rp = ctk.CTkLabel(row_repo, text="Google Drive:", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#334155")
         lbl_rp.pack(side="left")
-        self.txt_repo = ctk.CTkEntry(
+        self.txt_source = ctk.CTkEntry(
             row_repo,
-            width=280,
-            height=32,
+            height=34,
+            fg_color="#f8fafc",
+            text_color="#0f172a",
+            border_color="#cbd5e1",
+            placeholder_text="วางลิงก์โฟลเดอร์ หรือลิงก์ไฟล์ Google Drive ที่เปิดแชร์สาธารณะ...",
             font=ctk.CTkFont(family=self.font_family, size=13)
         )
-        self.txt_repo.insert(0, self.github_repo)
-        self.txt_repo.pack(side="left", padx=8)
+        self.txt_source.insert(0, self.gdrive_source)
+        self.txt_source.pack(side="left", fill="x", expand=True, padx=8)
 
         btn_save_rp = ctk.CTkButton(
             row_repo,
@@ -5987,9 +6083,9 @@ class UpdateDialog(ctk.CTkToplevel):
             hover_color="#0369a1",
             text_color="#ffffff",
             width=130,
-            height=32,
+            height=34,
             corner_radius=6,
-            command=self.on_save_repo_clicked
+            command=self.on_save_source_clicked
         )
         btn_save_rp.pack(side="left")
 
@@ -5998,10 +6094,10 @@ class UpdateDialog(ctk.CTkToplevel):
         row_st.pack(fill="x", padx=16, pady=(6, 12))
         self.lbl_status = ctk.CTkLabel(
             row_st,
-            text="⏳ กำลังเตรียมตรวจสอบเวอร์ชันล่าสุด...",
+            text="⏳ กำลังเตรียมตรวจสอบเวอร์ชันล่าสุดจาก Google Drive...",
             font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
             text_color="#0284c7",
-            wraplength=620,
+            wraplength=650,
             justify="left"
         )
         self.lbl_status.pack(anchor="w", padx=12, pady=8)
@@ -6046,7 +6142,8 @@ class UpdateDialog(ctk.CTkToplevel):
             wrap="word",
             border_width=1,
             border_color="#cbd5e1",
-            fg_color="#f8fafc"
+            fg_color="#f8fafc",
+            text_color="#0f172a"
         )
         self.txt_changelog.pack(fill="x", padx=16, pady=(0, 12))
 
@@ -6103,11 +6200,11 @@ class UpdateDialog(ctk.CTkToplevel):
             btn_box,
             text="📁 ติดตั้งจากไฟล์ในเครื่อง...",
             font=ctk.CTkFont(family=self.font_family, size=13),
-            fg_color=("#F1F5F9", "#1E293B"),
-            hover_color=("#E2E8F0", "#334155"),
-            text_color=COLOR_TEXT_PRIMARY,
+            fg_color="#f1f5f9",
+            hover_color="#e2e8f0",
+            text_color="#0f172a",
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color="#cbd5e1",
             height=42,
             corner_radius=8,
             command=self.choose_local_update_file
@@ -6136,33 +6233,38 @@ class UpdateDialog(ctk.CTkToplevel):
             text_color="#ffffff",
             height=42,
             corner_radius=8,
-            command=self.destroy
+            command=self._on_close
         )
         self.btn_close.pack(side="left", padx=6)
 
-    def on_save_repo_clicked(self):
-        new_repo = self.txt_repo.get().strip()
-        if not new_repo or "/" not in new_repo:
-            messagebox.showwarning("แจ้งเตือน", "กรุณาระบุชื่อ GitHub Repository ในรูปแบบ 'owner/repo' เช่น 'OHM282/LeaveAutomation-CNT'")
+    def on_save_source_clicked(self):
+        new_src = self.txt_source.get().strip()
+        parsed = parse_gdrive_source(new_src)
+        if parsed['kind'] == 'invalid':
+            messagebox.showwarning(
+                "แจ้งเตือน",
+                "กรุณาระบุลิงก์หรือ ID ของ Google Drive ให้ถูกต้อง\n"
+                "เช่น https://drive.google.com/drive/folders/1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8"
+            )
             return
-        self.github_repo = new_repo
-        if self.on_repo_save:
-            self.on_repo_save(new_repo)
+        self.gdrive_source = new_src
+        if self.on_source_save:
+            self.on_source_save(new_src)
         self.start_check_update()
 
     def start_check_update(self):
-        repo = self.txt_repo.get().strip() or self.github_repo
-        self.lbl_status.configure(text="⏳ กำลังตรวจสอบข้อมูลเวอร์ชันล่าสุดจาก GitHub Releases...", text_color="#0284c7")
+        src = self.txt_source.get().strip() or self.gdrive_source
+        self.lbl_status.configure(text="⏳ กำลังตรวจสอบข้อมูลเวอร์ชันล่าสุดจาก Google Drive...", text_color="#0284c7")
         self.btn_download.configure(state="disabled")
         self.btn_check.configure(state="disabled")
         self.txt_changelog.configure(state="normal")
         self.txt_changelog.delete("1.0", "end")
-        self.txt_changelog.insert("1.0", "กำลังดึงข้อมูลบันทึกการเปลี่ยนแปลง...")
+        self.txt_changelog.insert("1.0", "กำลังดึงข้อมูลอัปเดตจาก Google Drive...")
         self.txt_changelog.configure(state="disabled")
 
         def _worker():
-            res = check_github_update(repo, self.current_version)
-            self.after(0, lambda: self._on_check_completed(res))
+            res = check_gdrive_update(src, self.current_version)
+            self._safe_after(lambda: self._on_check_completed(res))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -6170,19 +6272,31 @@ class UpdateDialog(ctk.CTkToplevel):
         self.btn_check.configure(state="normal")
         if not res.get("success"):
             err = res.get("error_msg", "ไม่สามารถตรวจสอบการอัปเดตได้")
+            err_code = res.get("error_code", "")
             self.lbl_status.configure(text=f"⚠️ {err}", text_color="#ef4444")
             self.lbl_release_title.configure(text="ชื่อเวอร์ชัน: -")
             self.lbl_release_meta.configure(text="วันที่เผยแพร่: -  |  ขนาดไฟล์: -")
             self.txt_changelog.configure(state="normal")
             self.txt_changelog.delete("1.0", "end")
-            self.txt_changelog.insert(
-                "1.0",
-                f"ไม่สามารถดึงข้อมูลได้:\n{err}\n\nคำแนะนำการแก้ปัญหา:\n"
-                f"1. หากยังไม่ได้สร้าง GitHub Repository ให้สร้างบน https://github.com\n"
-                f"2. ไปที่ Releases -> Create a new release\n"
-                f"3. ตั้งชื่อแท็กเวอร์ชัน เช่น v1.0.1 แล้วอัปโหลดไฟล์ LeaveAutomation.exe\n"
-                f"4. ตรวจสอบชื่อ Repository ด้านบนให้ถูกต้อง แล้วกด 'บันทึก & ตรวจสอบ'"
-            )
+            if err_code == "unauthorized":
+                guide = (
+                    f"ไม่สามารถเข้าถึงโฟลเดอร์/ไฟล์บน Google Drive ได้:\n{err}\n\n"
+                    f"วิธีเปิดสิทธิ์แชร์ให้โปรแกรมอัปเดตได้ (ทำเพียงครั้งเดียว):\n"
+                    f"1. เปิดโฟลเดอร์บน Google Drive แล้วคลิกขวาเลือก 'แชร์' (Share)\n"
+                    f"2. หัวข้อ 'การเข้าถึงทั่วไป' (General access) เปลี่ยนจาก จำกัด ➔ 'ทุกคนที่มีลิงก์' (Anyone with the link)\n"
+                    f"3. ตั้งบทบาทเป็น 'ผู้มีสิทธิ์อ่าน' (Viewer) แล้วกด เสร็จสิ้น\n"
+                    f"4. อัปโหลดไฟล์ LeaveAutomation.zip (หรือ LeaveAutomation.exe) และ version.json ลงในโฟลเดอร์\n"
+                    f"5. กลับมากดปุ่ม 'ตรวจสอบอีกครั้ง' ด้านล่าง"
+                )
+            else:
+                guide = (
+                    f"ไม่สามารถดึงข้อมูลจาก Google Drive ได้:\n{err}\n\n"
+                    f"คำแนะนำการตรวจสอบ:\n"
+                    f"1. ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตและลิงก์ Google Drive ด้านบน\n"
+                    f"2. ตรวจสอบว่าตั้งสิทธิ์แชร์เป็น 'ทุกคนที่มีลิงก์สามารถดูได้' แล้ว\n"
+                    f"3. หรือเลือกติดตั้งจากไฟล์ในเครื่องผ่านปุ่ม '📁 ติดตั้งจากไฟล์ในเครื่อง...'"
+                )
+            self.txt_changelog.insert("1.0", guide)
             self.txt_changelog.configure(state="disabled")
             self.btn_download.configure(state="disabled")
             return
@@ -6191,7 +6305,7 @@ class UpdateDialog(ctk.CTkToplevel):
         tag = res.get("tag_name", "")
         name = res.get("release_name", "")
         body = res.get("body", "")
-        pub = res.get("published_at", "")[:10]
+        pub = (res.get("published_at", "") or "-")[:10]
         size_bytes = res.get("asset_size", 0)
         size_str = f"{size_bytes / (1024*1024):.1f} MB" if size_bytes > 0 else "ไม่ระบุ"
         asset_name = res.get("asset_name", "")
@@ -6204,8 +6318,16 @@ class UpdateDialog(ctk.CTkToplevel):
         self.txt_changelog.insert("1.0", body)
         self.txt_changelog.configure(state="disabled")
 
-        if res.get("update_available"):
-            self.lbl_status.configure(text=f"ตรวจพบเวอร์ชันใหม่ {tag} (พร้อมให้อัปเดต)", text_color="#059669")
+        if res.get("version_unknown") and res.get("asset_url"):
+            self.lbl_status.configure(text=f"📦 พบไฟล์ล่าสุดบน Google Drive ({asset_name}) พร้อมดาวน์โหลดและติดตั้ง", text_color="#059669")
+            self.btn_download.configure(
+                text="⚡ ดาวน์โหลด & อัปเดตจาก Drive ทันที",
+                state="normal",
+                fg_color="#16a34a",
+                hover_color="#15803d"
+            )
+        elif res.get("update_available"):
+            self.lbl_status.configure(text=f"ตรวจพบเวอร์ชันใหม่ {tag} บน Google Drive (พร้อมให้อัปเดต)", text_color="#059669")
             if res.get("asset_url"):
                 self.btn_download.configure(
                     text=f"⚡ ดาวน์โหลด & อัปเดตเป็น {tag} ทันที",
@@ -6214,19 +6336,20 @@ class UpdateDialog(ctk.CTkToplevel):
                     hover_color="#15803d"
                 )
             else:
-                self.lbl_status.configure(text=f"⚠️ พบเวอร์ชันใหม่ {tag} แต่ยังไม่มีไฟล์ .exe แนบใน Release", text_color="#eab308")
+                self.lbl_status.configure(text=f"⚠️ พบเวอร์ชันใหม่ {tag} แต่ยังไม่มีไฟล์ .exe/.zip ในโฟลเดอร์ Drive", text_color="#eab308")
                 self.btn_download.configure(state="disabled")
         else:
-            self.lbl_status.configure(text=f"✅ ท่านกำลังใช้งานเวอร์ชันล่าสุดแล้ว ({self.current_version})", text_color="#0284c7")
-            if res.get("asset_url"):
+            if not res.get("asset_url"):
+                self.lbl_status.configure(text=f"ℹ️ {name}", text_color="#0284c7")
+                self.btn_download.configure(state="disabled")
+            else:
+                self.lbl_status.configure(text=f"✅ ท่านกำลังใช้งานเวอร์ชันล่าสุดแล้ว ({self.current_version})", text_color="#0284c7")
                 self.btn_download.configure(
                     text=f"ดาวน์โหลดและติดตั้งเวอร์ชัน {tag} ซ้ำ",
                     state="normal",
                     fg_color="#0284c7",
                     hover_color="#0369a1"
                 )
-            else:
-                self.btn_download.configure(state="disabled")
 
     def choose_local_update_file(self):
         """ตัวเลือกติดตั้งจากไฟล์ในเครื่อง (.exe หรือ .zip) สำหรับกรณีออฟไลน์"""
@@ -6279,13 +6402,13 @@ class UpdateDialog(ctk.CTkToplevel):
             # -------------------------------------------------------------
             if is_zip:
                 def _m1(): self.lbl_progress.configure(text="📦 [ขั้นตอน 2/6] ตรวจสอบโครงสร้าง ZIP และแตกไฟล์...")
-                self.after(0, _m1)
+                self._safe_after(_m1)
                 ok, msg = extract_exe_from_zip(src_file, target_new_exe)
                 if not ok:
                     raise Exception(f"ไฟล์ .zip ไม่สมบูรณ์: {msg}")
             else:
                 def _m2(): self.lbl_progress.configure(text="🔍 [ขั้นตอน 2/6] ตรวจสอบ PE Signature และขนาดไฟล์...")
-                self.after(0, _m2)
+                self._safe_after(_m2)
                 ok, msg = verify_exe_integrity(src_file)
                 if not ok:
                     raise Exception(f"ไฟล์ .exe ไม่สมบูรณ์: {msg}")
@@ -6294,7 +6417,7 @@ class UpdateDialog(ctk.CTkToplevel):
             def _m_ok():
                 self.prog_bar.set(0.7)
                 self.lbl_progress.configure(text="✅ [ขั้นตอน 2/6] ตรวจสอบผ่านสมบูรณ์ 100% พร้อมติดตั้ง")
-            self.after(0, _m_ok)
+            self._safe_after(_m_ok)
 
             self._dispatch_atomic_update(current_exe, target_new_exe, exe_dir, is_frozen)
 
@@ -6302,7 +6425,7 @@ class UpdateDialog(ctk.CTkToplevel):
             self._handle_update_error(str(e))
 
     def start_download_and_install(self):
-        """ขั้นตอนที่ 1: ดาวน์โหลดไฟล์อัปเดตจาก GitHub Releases"""
+        """ขั้นตอนที่ 1: ดาวน์โหลดไฟล์อัปเดตจาก Google Drive"""
         if not self.release_data or not self.release_data.get("asset_url"):
             messagebox.showwarning("แจ้งเตือน", "ไม่พบลิงก์ดาวน์โหลดสำหรับเวอร์ชันนี้")
             return
@@ -6310,7 +6433,7 @@ class UpdateDialog(ctk.CTkToplevel):
         tag = self.release_data.get("tag_name", "")
         confirm = messagebox.askyesno(
             "ยืนยันการอัปเดตอัตโนมัติ (6-Step Safe Auto-Update)",
-            f"ระบบจะดำเนินการอัปเดตเป็นเวอร์ชันใหม่ ({tag}) อย่างปลอดภัย:\n\n"
+            f"ระบบจะดำเนินการอัปเดตเป็นเวอร์ชันใหม่ ({tag}) จาก Google Drive อย่างปลอดภัย:\n\n"
             "1. ดาวน์โหลดไฟล์เวอร์ชันใหม่\n"
             "2. ตรวจสอบความสมบูรณ์ของไฟล์ (Integrity Check)\n"
             "3. บันทึกข้อมูลและปิดโปรแกรมเดิมอย่างถูกต้อง\n"
@@ -6330,19 +6453,20 @@ class UpdateDialog(ctk.CTkToplevel):
             self.btn_local.configure(state="disabled")
         self.btn_close.configure(state="disabled")
         self.prog_bar.set(0.0)
-        self.lbl_progress.configure(text="⏳ [ขั้นตอน 1/6] กำลังเชื่อมต่อเพื่อดาวน์โหลดไฟล์อัปเดต...")
+        self.lbl_progress.configure(text="⏳ [ขั้นตอน 1/6] กำลังเชื่อมต่อ Google Drive เพื่อดาวน์โหลดไฟล์อัปเดต...")
 
         asset_url = self.release_data.get("asset_url")
         asset_name = self.release_data.get("asset_name")
         total_size = self.release_data.get("asset_size", 0)
+        expected_sha256 = self.release_data.get("sha256", "")
 
         threading.Thread(
             target=self._download_worker,
-            args=(asset_url, asset_name, total_size),
+            args=(asset_url, asset_name, total_size, expected_sha256),
             daemon=True
         ).start()
 
-    def _download_worker(self, asset_url, asset_name, total_size):
+    def _download_worker(self, asset_url, asset_name, total_size, expected_sha256=""):
         try:
             is_frozen = getattr(sys, 'frozen', False)
             if is_frozen:
@@ -6360,47 +6484,35 @@ class UpdateDialog(ctk.CTkToplevel):
             else:
                 temp_download = os.path.join(exe_dir, f"{exe_name}.download.tmp")
 
-            req = urllib.request.Request(
+            # -------------------------------------------------------------
+            # ขั้นตอนที่ 1: Download ไฟล์อัปเดตจาก Google Drive พร้อมแสดงเปอร์เซ็นต์สด
+            # -------------------------------------------------------------
+            def _on_dl_progress(downloaded, actual_size):
+                frac = (downloaded / actual_size) if actual_size > 0 else 0.5
+                mb_d = downloaded / (1024 * 1024)
+                mb_t = actual_size / (1024 * 1024) if actual_size > 0 else 0
+                percent = int(frac * 100) if actual_size > 0 else 50
+
+                def _up(p=percent, d=mb_d, t=mb_t, fr=frac):
+                    self.prog_bar.set(min(max(fr, 0.0), 1.0))
+                    t_str = f" / {t:.1f} MB ({p}%)" if t > 0 else " MB"
+                    self.lbl_progress.configure(
+                        text=f"📥 [ขั้นตอน 1/6] กำลังดาวน์โหลดจาก Google Drive: {d:.1f}{t_str}"
+                    )
+                self._safe_after(_up)
+
+            dl_ok, dl_msg = download_gdrive_file_with_progress(
                 asset_url,
-                headers={"User-Agent": f"LeaveAutomation-Updater/{APP_VERSION}"}
+                temp_download,
+                progress_cb=_on_dl_progress,
+                cancel_check=lambda: self.is_cancelled,
+                expected_size=total_size,
+                expected_sha256=expected_sha256
             )
-
-            # -------------------------------------------------------------
-            # ขั้นตอนที่ 1: Download ไฟล์อัปเดต พร้อมแสดงเปอร์เซ็นต์สด
-            # -------------------------------------------------------------
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                actual_size = int(resp.headers.get("Content-Length", total_size or 0))
-                downloaded = 0
-                chunk_size = 128 * 1024  # 128 KB
-                with open(temp_download, "wb") as f:
-                    while True:
-                        if self.is_cancelled:
-                            break
-                        chunk = resp.read(chunk_size)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        downloaded += len(chunk)
-
-                        frac = (downloaded / actual_size) if actual_size > 0 else 0.5
-                        mb_d = downloaded / (1024 * 1024)
-                        mb_t = actual_size / (1024 * 1024) if actual_size > 0 else 0
-                        percent = int(frac * 100) if actual_size > 0 else 50
-
-                        def _up(p=percent, d=mb_d, t=mb_t, fr=frac):
-                            self.prog_bar.set(fr)
-                            self.lbl_progress.configure(
-                                text=f"📥 [ขั้นตอน 1/6] กำลังดาวน์โหลด: {d:.1f} MB / {t:.1f} MB ({p}%)"
-                            )
-                        self.after(0, _up)
-
-            if self.is_cancelled:
-                try:
-                    if os.path.exists(temp_download):
-                        os.remove(temp_download)
-                except Exception:
-                    pass
-                return
+            if not dl_ok:
+                if self.is_cancelled:
+                    return
+                raise Exception(dl_msg)
 
             # -------------------------------------------------------------
             # ขั้นตอนที่ 2: ตรวจสอบความสมบูรณ์ของไฟล์ (Integrity Check)
@@ -6408,7 +6520,7 @@ class UpdateDialog(ctk.CTkToplevel):
             def _prog2():
                 self.prog_bar.set(0.8)
                 self.lbl_progress.configure(text="🔍 [ขั้นตอน 2/6] กำลังตรวจสอบความสมบูรณ์ของไฟล์ดาวน์โหลด...")
-            self.after(0, _prog2)
+            self._safe_after(_prog2)
 
             target_new_exe = os.path.join(exe_dir, f"{exe_name}.new")
 
@@ -6434,7 +6546,7 @@ class UpdateDialog(ctk.CTkToplevel):
             def _prog2_done():
                 self.prog_bar.set(0.9)
                 self.lbl_progress.configure(text="✅ [ขั้นตอน 2/6] ตรวจสอบไฟล์สมบูรณ์ 100% (PE Valid)")
-            self.after(0, _prog2_done)
+            self._safe_after(_prog2_done)
 
             self._dispatch_atomic_update(current_exe, target_new_exe, exe_dir, is_frozen)
 
@@ -6447,7 +6559,7 @@ class UpdateDialog(ctk.CTkToplevel):
             def _prep_msg():
                 self.prog_bar.set(1.0)
                 self.lbl_progress.configure(text="🚀 [ขั้นตอน 3-6] ปิดโปรแกรมและเริ่มการแทนที่ไฟล์แบบ Atomic...")
-            self.after(0, _prep_msg)
+            self._safe_after(_prep_msg)
 
             # บันทึกการตั้งค่าปัจจุบันก่อนปิด
             try:
@@ -6485,7 +6597,7 @@ class UpdateDialog(ctk.CTkToplevel):
                     "ตรวจสอบไฟล์สำเร็จ",
                     f"ตรวจสอบความสมบูรณ์และจัดเตรียมไฟล์เรียบร้อยแล้ว:\n{final_exe}\n\n(เนื่องจากรันในโหมด Python Dev จึงไม่แทนที่ python.exe)"
                 )
-            self.after(0, _done_dev)
+            self._safe_after(_done_dev)
 
     def _handle_update_error(self, err_str):
         def _err():
@@ -6496,7 +6608,7 @@ class UpdateDialog(ctk.CTkToplevel):
                 self.btn_local.configure(state="normal")
             self.btn_close.configure(state="normal")
             messagebox.showerror("ข้อผิดพลาดในการอัปเดต", f"เกิดข้อผิดพลาดในการอัปเดต:\n{err_str}")
-        self.after(0, _err)
+        self._safe_after(_err)
 
     def _exit_app(self):
         try:
@@ -6582,7 +6694,9 @@ class ModernCustomTkinterApp:
                 self.cnt_logo_img = None
 
                 
-        self.github_repo = DEFAULT_GITHUB_REPO
+        self.gdrive_source = DEFAULT_GDRIVE_SOURCE
+        self.skip_anomaly_sunday = True
+        self.skip_anomaly_holiday = True
         self.setup_ui()
         apply_windows_titlebar_theme(self.root, self.theme_mode)
         self.load_saved_settings()
@@ -6924,7 +7038,7 @@ class ModernCustomTkinterApp:
             btn.pack(side="left", padx=3, pady=3)
             add_tooltip(btn, tip)
 
-        add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดจาก GitHub")
+        add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดผ่าน Google Drive")
         add_tooltip(self.seg_theme, "สลับโหมดการแสดงผล (ระบบ Windows • สว่าง Light • มืด Dark)")
         
         # -------------------------------------------------------------
@@ -7504,15 +7618,15 @@ class ModernCustomTkinterApp:
             entry_w.bind("<KeyRelease>", lambda e: self.save_current_settings())
             entry_w.bind("<FocusOut>", lambda e: self.save_current_settings())
 
-        # GitHub Repo Setting Box
+        # Google Drive Auto-Update Setting Box (แทนที่ GitHub ที่ถูกบล็อก)
         repo_bar = ctk.CTkFrame(self.frame_cols_body, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
         repo_bar.pack(fill="x", padx=6, pady=(4, 6))
-        lbl_repo = ctk.CTkLabel(repo_bar, text="GitHub Repo:", font=self.font_util, text_color=self.color_text_primary)
+        lbl_repo = ctk.CTkLabel(repo_bar, text="Google Drive:", font=self.font_util, text_color=self.color_text_primary)
         lbl_repo.pack(side="left", padx=(8, 4), pady=2)
-        self.entry_github_repo = ctk.CTkEntry(repo_bar, font=self.font_sm, height=32, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
-        self.entry_github_repo.insert(0, self.github_repo)
-        self.entry_github_repo.pack(side="left", fill="x", expand=True, padx=4, pady=2)
-        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=32, width=58, corner_radius=6, command=self.save_github_repo_from_entry)
+        self.entry_gdrive_source = ctk.CTkEntry(repo_bar, font=self.font_sm, height=32, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
+        self.entry_gdrive_source.insert(0, self.gdrive_source)
+        self.entry_gdrive_source.pack(side="left", fill="x", expand=True, padx=4, pady=2)
+        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=32, width=58, corner_radius=6, command=self.save_gdrive_source_from_entry)
         btn_save_repo.pack(side="left", padx=(0, 6), pady=2)
 
         # ACTION CENTER BENTO (ศูนย์ปฏิบัติการหลักแบบโมเดิร์นเบนโตะ ขนาดตัวหนังสือใหญ่เดิม)
@@ -8215,26 +8329,31 @@ class ModernCustomTkinterApp:
             self.theme_mode_var.set(mapping_disp.get(theme_val, "☀️ สว่าง"))
             self.set_theme_mode(theme_val, save=False)
 
-        self.github_repo = settings.get("github_repo", DEFAULT_GITHUB_REPO)
-        if hasattr(self, "entry_github_repo"):
-            self.entry_github_repo.delete(0, 'end')
-            self.entry_github_repo.insert(0, self.github_repo)
+        self.gdrive_source = settings.get("gdrive_source") or DEFAULT_GDRIVE_SOURCE
+        if hasattr(self, "entry_gdrive_source"):
+            self.entry_gdrive_source.delete(0, 'end')
+            self.entry_gdrive_source.insert(0, self.gdrive_source)
+
+        self.skip_anomaly_sunday = bool(settings.get("skip_anomaly_sunday", True))
+        self.skip_anomaly_holiday = bool(settings.get("skip_anomaly_holiday", True))
 
         self._refresh_file_ui()
 
     def save_current_settings(self):
-        repo_val = self.github_repo
-        if hasattr(self, "entry_github_repo"):
-            val = self.entry_github_repo.get().strip()
+        src_val = self.gdrive_source
+        if hasattr(self, "entry_gdrive_source"):
+            val = self.entry_gdrive_source.get().strip()
             if val:
-                repo_val = val
-                self.github_repo = repo_val
+                src_val = val
+                self.gdrive_source = src_val
         data = {
             "main_file": self.txt_main.get().strip() if hasattr(self, 'txt_main') else "",
             "appr_file": self.txt_appr.get().strip() if hasattr(self, 'txt_appr') else "",
             "att_file": self.txt_att.get().strip() if hasattr(self, 'txt_att') else "",
             "save_mode": self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "new_file",
-            "github_repo": repo_val,
+            "gdrive_source": src_val,
+            "skip_anomaly_sunday": getattr(self, "skip_anomaly_sunday", True),
+            "skip_anomaly_holiday": getattr(self, "skip_anomaly_holiday", True),
             "col_config": self.get_column_config(),
             "font_scale": self.font_scale_var.get() if hasattr(self, 'font_scale_var') else "100%",
             "theme_mode": getattr(self, "theme_mode", "light")
@@ -8438,31 +8557,31 @@ class ModernCustomTkinterApp:
         UpdateDialog(
             self.root,
             current_version=APP_VERSION,
-            github_repo=self.github_repo,
+            gdrive_source=self.gdrive_source,
             icon_path=self.icon_path,
-            on_repo_save=self.on_updater_repo_saved
+            on_source_save=self.on_updater_source_saved
         )
 
-    def on_updater_repo_saved(self, new_repo):
-        self.github_repo = new_repo
-        if hasattr(self, "entry_github_repo"):
-            self.entry_github_repo.delete(0, 'end')
-            self.entry_github_repo.insert(0, new_repo)
+    def on_updater_source_saved(self, new_src):
+        self.gdrive_source = new_src
+        if hasattr(self, "entry_gdrive_source"):
+            self.entry_gdrive_source.delete(0, 'end')
+            self.entry_gdrive_source.insert(0, new_src)
         self.save_current_settings()
-        self.log(f"บันทึก GitHub Repository: {new_repo}")
-        self.show_toast(f"บันทึก GitHub Repo: {new_repo}", "success")
+        self.log(f"บันทึกลิงก์อัปเดต Google Drive: {new_src}")
+        self.show_toast("บันทึกลิงก์ Google Drive เรียบร้อย", "success")
         self.start_silent_update_check()
 
-    def save_github_repo_from_entry(self):
-        new_repo = self.entry_github_repo.get().strip()
-        if not new_repo:
-            new_repo = DEFAULT_GITHUB_REPO
-            self.entry_github_repo.delete(0, 'end')
-            self.entry_github_repo.insert(0, new_repo)
-        self.github_repo = new_repo
+    def save_gdrive_source_from_entry(self):
+        new_src = self.entry_gdrive_source.get().strip()
+        if not new_src:
+            new_src = DEFAULT_GDRIVE_SOURCE
+            self.entry_gdrive_source.delete(0, 'end')
+            self.entry_gdrive_source.insert(0, new_src)
+        self.gdrive_source = new_src
         self.save_current_settings()
-        self.log(f"บันทึก GitHub Repository เรียบร้อย: {new_repo}")
-        self.show_toast(f"บันทึก GitHub Repo เรียบร้อย: {new_repo}", "success")
+        self.log(f"บันทึกลิงก์อัปเดต Google Drive เรียบร้อย: {new_src}")
+        self.show_toast("บันทึกลิงก์ Google Drive เรียบร้อย", "success")
         self.start_silent_update_check()
 
     def start_silent_update_check(self):
@@ -8470,8 +8589,8 @@ class ModernCustomTkinterApp:
 
     def _worker_silent_check(self):
         try:
-            res = check_github_update(self.github_repo, APP_VERSION)
-            if res and res.get("success") and res.get("update_available"):
+            res = check_gdrive_update(self.gdrive_source, APP_VERSION)
+            if res and res.get("success") and res.get("update_available") and not res.get("version_unknown"):
                 tag = res.get("tag_name", "")
                 def _update_ui():
                     if hasattr(self, "btn_update"):
@@ -8605,12 +8724,25 @@ class ModernCustomTkinterApp:
 
         self.analytics_dialog = AnalyticsDialog(self.root, main_file, appr_file, att_file, col_cfg, self.icon_path)
 
+    def on_anomaly_options_changed(self, skip_sun, skip_hol):
+        self.skip_anomaly_sunday = bool(skip_sun)
+        self.skip_anomaly_holiday = bool(skip_hol)
+        self.save_current_settings()
+
     def open_anomaly_dialog(self):
         main_file = self.txt_main.get().strip()
         if not main_file or not os.path.exists(main_file):
             messagebox.showerror("แจ้งเตือน", "กรุณาระบุไฟล์รายงาน STAFF TIME (.xlsx) ให้ถูกต้องก่อนเปิดระบบวิเคราะห์เวลาทำงานผิดปกติ")
             return
-        AnomalyDialog(self.root, main_file=main_file, col_config=self.get_column_config(), icon_path=self.icon_path)
+        AnomalyDialog(
+            self.root,
+            main_file=main_file,
+            col_config=self.get_column_config(),
+            icon_path=self.icon_path,
+            skip_sunday=getattr(self, 'skip_anomaly_sunday', True),
+            skip_holiday=getattr(self, 'skip_anomaly_holiday', True),
+            on_options_changed=self.on_anomaly_options_changed
+        )
 
     def open_preview(self):
         main_file = self.txt_main.get().strip()
@@ -8925,12 +9057,16 @@ class ModernCustomTkinterApp:
                     )
                 self.root.after(0, _apply)
 
+            run_cfg = dict(col_cfg or {})
+            run_cfg['skip_anomaly_sunday'] = getattr(self, 'skip_anomaly_sunday', True)
+            run_cfg['skip_anomaly_holiday'] = getattr(self, 'skip_anomaly_holiday', True)
+
             out_file, rep_file, total_up, total_sk = process_all_files(
                 main_filepath=main_file,
                 approval_filepath=appr_file,
                 attendance_filepath=att_file,
                 save_mode=save_mode,
-                col_config=col_cfg,
+                col_config=run_cfg,
                 log_callback=lambda msg: self.root.after(0, self.log, msg),
                 progress_callback=_on_prog
             )

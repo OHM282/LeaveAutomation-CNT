@@ -856,6 +856,55 @@ def test_overwrite_no_backup_safe_staging():
     if rep_file and os.path.exists(rep_file):
         os.remove(rep_file)
 
+
+def test_anomaly_sunday_and_holiday_skip_options():
+    """ทดสอบตัวเลือก ไม่นับวันอาทิตย์ และ ไม่นับวันหยุดบริษัท ในระบบตรวจเวลา/กรอกชีท 'ไม่มีแจ้งในระบบ'"""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    # 1) วันทำงานปกติ (พฤหัสบดี 15.10.26)
+    ws_work = wb.active
+    ws_work.title = "15.10.26"
+    ws_work['A1'] = 'AC-No'; ws_work['B1'] = 'Name'; ws_work['E1'] = 'Time'; ws_work['G1'] = 'Leave'; ws_work['Q1'] = 'Code'
+    ws_work['A2'] = '1001'; ws_work['B2'] = 'สมชาย วันทำงาน'; ws_work['E2'] = '07:30'; ws_work['G2'] = ''; ws_work['Q2'] = '=+P2-1'
+    ws_work['A3'] = '1002'; ws_work['B3'] = 'สมหญิง ขาดงาน'; ws_work['E3'] = ''; ws_work['G3'] = ''; ws_work['Q3'] = '=+P3-1'
+
+    # 2) วันอาทิตย์ (18.10.26)
+    ws_sun = wb.create_sheet("18.10.26")
+    ws_sun['A1'] = 'AC-No'; ws_sun['B1'] = 'Name'; ws_sun['E1'] = 'Time'; ws_sun['G1'] = 'Leave'; ws_sun['Q1'] = 'Code'
+    ws_sun['A2'] = '1003'; ws_sun['B2'] = 'มานะ อาทิตย์ขาเดียว'; ws_sun['E2'] = '08:00'; ws_sun['G2'] = ''; ws_sun['Q2'] = '=+P2-1'
+    ws_sun['A3'] = '1004'; ws_sun['B3'] = 'มานี อาทิตย์ไม่มา'; ws_sun['E3'] = ''; ws_sun['G3'] = ''; ws_sun['Q3'] = '=+P3-1'
+
+    # 3) วันหยุดบริษัท (23.10.26 - วันปิยมหาราช)
+    ws_hol = wb.create_sheet("23.10.26")
+    ws_hol['A1'] = 'AC-No'; ws_hol['B1'] = 'Name'; ws_hol['E1'] = 'Time'; ws_hol['G1'] = 'Leave'; ws_hol['Q1'] = 'Code'
+    ws_hol['A2'] = '1005'; ws_hol['B2'] = 'ปิติ วันหยุดขาเดียว'; ws_hol['E2'] = '08:15'; ws_hol['G2'] = ''; ws_hol['Q2'] = 'น'
+    # Clear 'น' on Q2 to simulate unrecorded single scan on holiday (not yet marked leave)
+    ws_hol['Q2'] = '=+P2-1'
+    ws_hol['A3'] = '1006'; ws_hol['B3'] = 'ชูใจ วันหยุดไม่มา'; ws_hol['E3'] = ''; ws_hol['G3'] = ''; ws_hol['Q3'] = '=+P3-1'
+
+    # Case A: เปิดทั้งคู่ (skip_sunday=True, skip_holiday=True) -> นับเฉพาะวันทำงานปกติ (1001, 1002)
+    res_both = analyze_attendance_anomalies(wb, skip_sunday=True, skip_holiday=True)
+    ids_both = [a['emp_id'] for a in res_both['anomalies']]
+    assert ids_both == ['1001', '1002'], f"Expected ['1001', '1002'], got {ids_both}"
+
+    # Case B: ปิดเฉพาะวันอาทิตย์ (skip_sunday=False, skip_holiday=True) -> รวม 1003 (อาทิตย์สแกนขาเดียว) แต่ไม่เอา 1004 และไม่เอาวันหยุด 1005
+    res_no_sun = analyze_attendance_anomalies(wb, skip_sunday=False, skip_holiday=True)
+    ids_no_sun = [a['emp_id'] for a in res_no_sun['anomalies']]
+    assert '1003' in ids_no_sun and '1004' not in ids_no_sun and '1005' not in ids_no_sun, f"Unexpected {ids_no_sun}"
+
+    # Case C: ปิดเฉพาะวันหยุดบริษัท (skip_sunday=True, skip_holiday=False) -> รวม 1005 (วันหยุดสแกนขาเดียว)
+    res_no_hol = analyze_attendance_anomalies(wb, skip_sunday=True, skip_holiday=False)
+    ids_no_hol = [a['emp_id'] for a in res_no_hol['anomalies']]
+    assert '1005' in ids_no_hol and '1003' not in ids_no_hol and '1006' not in ids_no_hol, f"Unexpected {ids_no_hol}"
+
+    # Case D: กรอกลงชีท 'ไม่มีแจ้งในระบบ' พร้อมเปิด skip_sunday=True, skip_holiday=True
+    populate_unrecorded_sheet_in_workbook(wb, filename="CN.11856", create_sheet=True, skip_sunday=True, skip_holiday=True)
+    ws_out = wb['ไม่มีแจ้งในระบบ']
+    written_ids = [str(ws_out.cell(r, 1).value) for r in range(3, ws_out.max_row + 1) if ws_out.cell(r, 1).value]
+    assert set(written_ids) == {'1001', '1002'}, f"Sheet should contain only 1001 & 1002, got {written_ids}"
+
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -875,4 +924,5 @@ if __name__ == "__main__":
     test_multi_day_leave_holiday_and_sunday_skipping()
     test_fluent_design_tokens_and_components()
     test_overwrite_no_backup_safe_staging()
+    test_anomaly_sunday_and_holiday_skip_options()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")

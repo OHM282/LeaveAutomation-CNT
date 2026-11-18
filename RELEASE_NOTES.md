@@ -1,5 +1,28 @@
 # Release Notes: CNT STAFF TIME AUTOMATION
 
+## เวอร์ชัน 1.4.6 (Google Drive Auto-Updater & Holiday Anomaly Filter)
+**วันที่ปล่อยอัปเดต:** 18 พฤศจิกายน 2026  
+**ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip` | `version.json`  
+**Google Drive Update Folder:** `1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8`  
+**ผู้พัฒนาหลัก:** คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | ติดต่อแจ้งปัญหา: 063-960-4230  
+**สถานะการทดสอบ:** ผ่านการทดสอบครบ 100% (`test_rules.py` 19 Suites + `tests/` 13 Unit Tests)
+
+---
+
+### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.4.6
+
+#### 1. ระบบตรวจเวลา & กรอกชีท "ไม่มีแจ้งในระบบ" — เพิ่มตัวเลือกไม่นับวันอาทิตย์และวันหยุดบริษัท
+- เพิ่ม Checkbox แยก 2 ตัวเลือกในหน้าต่าง **`⚠️ ตรวจเวลา`**:
+  - `☑ ไม่นับวันอาทิตย์ (ปกติไม่รับใบแจ้งฯ)` *(ติ๊กเปิดเป็นค่าเริ่มต้น)*
+  - `☑ ไม่นับวันหยุดบริษัท (นักขัตฤกษ์)` *(ติ๊กเปิดเป็นค่าเริ่มต้น)*
+- พนักงานที่มาทำงานและสแกนเพียงขาเดียวในวันอาทิตย์หรือวันหยุดบริษัทจะถูกกรองออกไม่ถูกนำไปลงชีท `'ไม่มีแจ้งในระบบ'` โดยอัตโนมัติ และบันทึกการตั้งค่าไว้ใช้งานต่อเนื่องทั้งในหน้าต่างตรวจเวลาและรอบประมวลผลหลัก
+
+#### 2. ระบบอัปเดตโปรแกรมอัตโนมัติผ่าน Google Drive แทน GitHub
+- ย้ายศูนย์กลางการอัปเดตจากการเชื่อมต่อ GitHub มาเป็น **Google Drive** (`https://drive.google.com/drive/folders/1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8`)
+- รองรับทั้งลิงก์โฟลเดอร์ Google Drive, ไฟล์ `version.json`, และไฟล์ `.zip` / `.exe` พร้อมบายพาสคำเตือนดาวน์โหลดไฟล์ขนาดใหญ่ >100 MB, ตรวจสอบ SHA-256 / PE Signature / ZIP Integrity และระบบ Rollback 6 ขั้นตอนเดิม 100%
+
+---
+
 ## เวอร์ชัน 1.3.0 (Universal Edition — Batch Fingerprint Importer & Direct Ingestion)
 **วันที่ปล่อยอัปเดต:** 6 พฤศจิกายน 2026  
 **ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip`  

@@ -15,13 +15,31 @@ Description: ระบบ Auto-Update อัจฉริยะแบบ Atomic D
 
 import os
 import sys
+import re
+import json
+import time
 import struct
+import hashlib
 import zipfile
 import shutil
 import subprocess
 import logging
+from html import unescape
+from urllib.parse import unquote
+
+try:
+    import requests
+except ImportError:
+    requests = None
 
 logger = logging.getLogger("AutoUpdater")
+
+DEFAULT_GDRIVE_FOLDER_ID = "1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8"
+DEFAULT_GDRIVE_SOURCE = f"https://drive.google.com/drive/folders/{DEFAULT_GDRIVE_FOLDER_ID}"
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 
 def verify_exe_integrity(filepath):
@@ -374,3 +392,730 @@ def execute_powershell_updater(script_path, exe_dir):
         creationflags=creation_flags
     )
     return proc
+
+
+# -----------------------------------------------------------------
+# Google Drive Auto-Updater Engine (แทนที่ GitHub ที่ถูกบล็อก)
+# -----------------------------------------------------------------
+
+def parse_version_tuple(v_str):
+    """แปลงข้อความเวอร์ชัน เช่น 'v1.4.6' เป็น tuple ตัวเลข (1, 4, 6)"""
+    nums = re.findall(r'\d+', str(v_str or ''))
+    if not nums:
+        return (0, 0, 0)
+    return tuple(int(x) for x in nums)
+
+
+def is_newer_version(remote_ver, local_ver):
+    """ส่งคืน True หาก remote_ver ใหม่กว่า local_ver"""
+    r_parts = parse_version_tuple(remote_ver)
+    l_parts = parse_version_tuple(local_ver)
+    max_len = max(len(r_parts), len(l_parts))
+    r_padded = r_parts + (0,) * (max_len - len(r_parts))
+    l_padded = l_parts + (0,) * (max_len - len(l_parts))
+    return r_padded > l_padded
+
+
+def extract_version_from_filename(filename):
+    """ดึงเลขเวอร์ชันจากชื่อไฟล์ เช่น LeaveAutomation_v1.4.6.zip -> '1.4.6'"""
+    if not filename:
+        return ""
+    m = re.search(r'[vV]?(\d+\.\d+(?:\.\d+){0,2})', str(filename))
+    return m.group(1) if m else ""
+
+
+def _parse_content_disposition_filename(header_val):
+    """ดึงชื่อไฟล์จาก HTTP Content-Disposition header"""
+    if not header_val:
+        return ""
+    m_star = re.search(r"filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)", header_val)
+    if m_star:
+        return unquote(m_star.group(1)).strip().strip('"').strip("'")
+    m_plain = re.search(r'filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\r\n]+)', header_val)
+    if m_plain:
+        return (m_plain.group(1) or m_plain.group(2) or "").strip().strip('"').strip("'")
+    return ""
+
+
+def _parse_human_size_to_bytes(size_str):
+    """แปลงข้อความขนาดไฟล์ เช่น '131M', '137.5 MB', '512 KB' เป็นจำนวนไบต์โดยประมาณ"""
+    if not size_str:
+        return 0
+    m = re.match(r'^\s*([\d.]+)\s*([KMGTP]?B?)\s*$', str(size_str).strip(), re.IGNORECASE)
+    if not m:
+        return 0
+    num = float(m.group(1))
+    unit = m.group(2).upper()
+    scale = {'': 1, 'B': 1, 'K': 1024, 'KB': 1024, 'M': 1024**2, 'MB': 1024**2, 'G': 1024**3, 'GB': 1024**3}
+    return int(num * scale.get(unit, 1))
+
+
+def parse_gdrive_source(raw_source):
+    """
+    วิเคราะห์ลิงก์หรือ ID ของ Google Drive รองรับทุกรูปแบบ:
+    - ลิงก์โฟลเดอร์: https://drive.google.com/drive/u/0/folders/<ID> หรือ /drive/folders/<ID>
+    - ลิงก์ไฟล์: https://drive.google.com/file/d/<ID>/view หรือ ?id=<ID>
+    - Raw ID เดี่ยวๆ
+    - ลิงก์ HTTP/HTTPS ตรง
+    """
+    src = (raw_source or "").strip()
+    if not src:
+        return {'kind': 'invalid', 'id': '', 'url': ''}
+
+    m_folder = re.search(r'(?:folders/|folderview\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{10,})', src)
+    if m_folder:
+        fid = m_folder.group(1)
+        return {'kind': 'folder', 'id': fid, 'url': f"https://drive.google.com/drive/folders/{fid}"}
+
+    m_file = re.search(r'(?:/file/d/|/d/|download\?(?:[^#]*&)?id=|(?:open|uc)\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{10,})', src)
+    if m_file:
+        fid = m_file.group(1)
+        return {'kind': 'file', 'id': fid, 'url': f"https://drive.google.com/file/d/{fid}/view"}
+
+    if src.lower().startswith(('http://', 'https://')):
+        return {'kind': 'direct_url', 'id': '', 'url': src}
+
+    if re.fullmatch(r'[A-Za-z0-9_-]{18,}', src):
+        return {'kind': 'unknown_id', 'id': src, 'url': src}
+
+    return {'kind': 'invalid', 'id': '', 'url': src}
+
+
+def parse_embedded_folder_html(html_text):
+    """ดึงรายการไฟล์ (id, name, url) จากหน้า Google Drive embeddedfolderview HTML"""
+    if not html_text:
+        return []
+    items = []
+    seen_ids = set()
+
+    # Pattern 1: entry block with id="entry-<FILE_ID>"
+    p1 = re.compile(
+        r'id=["\']entry-([A-Za-z0-9_-]{10,})["\'][^>]*>.*?<div[^>]*class=["\'][^"\']*flip-entry-title[^"\']*["\'][^>]*>(.*?)</div>',
+        re.DOTALL | re.IGNORECASE
+    )
+    for fid, title in p1.findall(html_text):
+        clean_name = unescape(re.sub(r'<[^>]+>', '', title)).strip()
+        if fid not in seen_ids and clean_name:
+            seen_ids.add(fid)
+            items.append({
+                'id': fid,
+                'name': clean_name,
+                'url': f"https://drive.google.com/file/d/{fid}/view"
+            })
+
+    # Pattern 2: anchor href containing file/folder ID paired with flip-entry-title
+    if not items:
+        p2 = re.compile(
+            r'<a[^>]+href=["\'](https://drive\.google\.com/[^"\']+)["\'][^>]*>.*?<div[^>]*class=["\'][^"\']*flip-entry-title[^"\']*["\'][^>]*>(.*?)</div>',
+            re.DOTALL | re.IGNORECASE
+        )
+        for link, title in p2.findall(html_text):
+            m_id = re.search(r'(?:/file/d/|/folders/|id=)([A-Za-z0-9_-]{10,})', link)
+            if not m_id:
+                continue
+            fid = m_id.group(1)
+            clean_name = unescape(re.sub(r'<[^>]+>', '', title)).strip()
+            if fid not in seen_ids and clean_name:
+                seen_ids.add(fid)
+                items.append({'id': fid, 'name': clean_name, 'url': link})
+
+    return items
+
+
+def parse_drive_folder_ivd_html(html_text, folder_id=""):
+    """Fallback parser สำหรับดึงรายชื่อไฟล์ .json/.exe/.zip/.md/.txt จากหน้าโฟลเดอร์ Google Drive ปกติ"""
+    if not html_text:
+        return []
+    cleaned = unescape(html_text).replace('\\"', '"').replace('\\/', '/').replace('\\u0022', '"').replace('\\u002f', '/')
+    # ค้นหา pattern แบบ ["FILE_ID",[null,"FOLDER_ID"],... หรือ ["FILE_ID",...,"FILENAME"]
+    items = []
+    seen = set()
+    p = re.compile(r'\["([A-Za-z0-9_-]{20,60})"[^\]]*?,"([^"\r\n]{3,120}\.(?:json|exe|zip|md|txt))"', re.IGNORECASE)
+    for fid, name in p.findall(cleaned):
+        if fid == folder_id or fid in seen:
+            continue
+        seen.add(fid)
+        items.append({
+            'id': fid,
+            'name': name.strip(),
+            'url': f"https://drive.google.com/file/d/{fid}/view"
+        })
+    return items
+
+
+def _ensure_requests():
+    if requests is None:
+        raise RuntimeError("ไม่พบไลบรารี requests ในระบบ กรุณาติดตั้งก่อนใช้งาน")
+    s = requests.Session()
+    s.headers.update({"User-Agent": BROWSER_USER_AGENT})
+    return s
+
+
+def _check_drive_auth_or_quota(status_code, final_url, body_text=""):
+    """ตรวจสอบว่า Response ของ Google Drive ติดสิทธิ์การแชร์ หรือโควต้าดาวน์โหลดหรือไม่"""
+    low_url = str(final_url or "").lower()
+    low_body = str(body_text or "").lower()
+    if status_code in (401, 403) or "accounts.google.com" in low_url or "servicelogin" in low_url:
+        return "unauthorized", (
+            "โฟลเดอร์หรือไฟล์ Google Drive ยังไม่ได้เปิดแชร์สาธารณะ "
+            "(ต้องตั้งสิทธิ์เป็น 'ทุกคนที่มีลิงก์สามารถดูได้ / Anyone with the link - Viewer')"
+        )
+    if "request access" in low_body or "you need access" in low_body or "ขอสิทธิ์เข้าถึง" in low_body:
+        return "unauthorized", (
+            "ไฟล์ Google Drive ติดสิทธิ์จำกัดการเข้าถึง กรุณาเปิดแชร์แบบ 'ทุกคนที่มีลิงก์สามารถดูได้'"
+        )
+    if status_code == 404 or "error 404" in low_body or "file not found" in low_body:
+        return "not_found", "ไม่พบโฟลเดอร์หรือไฟล์บน Google Drive (กรุณาตรวจสอบลิงก์หรือ Folder ID)"
+    if "too many users have viewed or downloaded" in low_body or "download quota exceeded" in low_body:
+        return "quota_exceeded", "ยอดดาวน์โหลดไฟล์นี้บน Google Drive เกินโควต้าชั่วคราว กรุณารอสักครู่แล้วลองใหม่"
+    return "", ""
+
+
+def list_gdrive_public_folder(folder_id, session=None, timeout=15):
+    """ดึงรายชื่อไฟล์จากโฟลเดอร์ Google Drive ที่เปิดแชร์สาธารณะ"""
+    sess = session or _ensure_requests()
+    embed_url = f"https://drive.google.com/embeddedfolderview?id={folder_id}#list"
+    try:
+        resp = sess.get(embed_url, timeout=timeout, allow_redirects=True)
+        err_code, err_msg = _check_drive_auth_or_quota(resp.status_code, resp.url, resp.text[:4000])
+        if err_code:
+            return {'success': False, 'items': [], 'error_code': err_code, 'error_msg': err_msg}
+
+        items = parse_embedded_folder_html(resp.text)
+        if not items:
+            # ลอง Fallback หน้าโฟลเดอร์หลัก
+            resp2 = sess.get(f"https://drive.google.com/drive/folders/{folder_id}?usp=sharing", timeout=timeout, allow_redirects=True)
+            err2, msg2 = _check_drive_auth_or_quota(resp2.status_code, resp2.url, resp2.text[:4000])
+            if err2:
+                return {'success': False, 'items': [], 'error_code': err2, 'error_msg': msg2}
+            items = parse_drive_folder_ivd_html(resp2.text, folder_id=folder_id)
+
+        return {'success': True, 'items': items, 'error_code': '', 'error_msg': ''}
+    except Exception as e:
+        return {
+            'success': False,
+            'items': [],
+            'error_code': 'network_error',
+            'error_msg': f"ไม่สามารถเชื่อมต่อ Google Drive ได้ ({str(e)})"
+        }
+
+
+def _parse_virus_warning_form(html_text):
+    """ดึง action URL, hidden inputs และชื่อไฟล์/ขนาดไฟล์จากหน้า Virus Scan Warning ของ Google Drive"""
+    form_match = re.search(
+        r'<form[^>]*id=["\']download-form["\'][^>]*action=["\']([^"\']+)["\'][^>]*>(.*?)</form>',
+        html_text,
+        re.DOTALL | re.IGNORECASE
+    )
+    action_url = unescape(form_match.group(1)) if form_match else ""
+    params = {}
+    if form_match:
+        for inp_tag in re.findall(r'<input[^>]+>', form_match.group(2), re.IGNORECASE):
+            m_n = re.search(r'name=["\']([^"\']+)["\']', inp_tag, re.IGNORECASE)
+            m_v = re.search(r'value=["\']([^"\']*)["\']', inp_tag, re.IGNORECASE)
+            if m_n:
+                params[m_n.group(1)] = unescape(m_v.group(1)) if m_v else ""
+
+    # ดึงชื่อไฟล์และขนาดไฟล์ที่แสดงบนหน้าคำเตือนของ Google Drive
+    m_name_size = re.search(
+        r'<a[^>]+href=["\']/open\?id=[^"\']+["\'][^>]*>([^<]+)</a>\s*\(([^)]+)\)',
+        html_text,
+        re.IGNORECASE
+    )
+    filename = unescape(m_name_size.group(1).strip()) if m_name_size else ""
+    size_bytes = _parse_human_size_to_bytes(m_name_size.group(2)) if m_name_size else 0
+    return action_url, params, filename, size_bytes
+
+
+def _fetch_gdrive_text(file_id, session=None, timeout=15):
+    """ดาวน์โหลดไฟล์ข้อความขนาดเล็ก เช่น version.json หรือ RELEASE_NOTES.md จาก Google Drive"""
+    sess = session or _ensure_requests()
+    url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+    resp = sess.get(url, timeout=timeout, allow_redirects=True)
+    err_code, err_msg = _check_drive_auth_or_quota(resp.status_code, resp.url, resp.text[:4000])
+    if err_code:
+        return None, err_code, err_msg
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+    if "text/html" in ctype:
+        # เผื่อเป็น Google Docs text file (ไม่ใช่ Raw JSON upload)
+        doc_url = f"https://docs.google.com/document/d/{file_id}/export?format=txt"
+        resp_doc = sess.get(doc_url, timeout=timeout, allow_redirects=True)
+        if resp_doc.status_code == 200 and "text/html" not in (resp_doc.headers.get("Content-Type") or "").lower():
+            return resp_doc.content.decode("utf-8-sig", errors="replace"), "", ""
+        return None, "html_unexpected", "ไฟล์ไม่ใช่รูปแบบข้อความ/JSON ที่ถูกต้อง"
+    return resp.content.decode("utf-8-sig", errors="replace"), "", ""
+
+
+def probe_gdrive_file_meta(file_id, session=None, timeout=15):
+    """ตรวจสอบข้อมูลเมตาของไฟล์ Google Drive โดยไม่ดาวน์โหลดไฟล์ขนาดใหญ่ทั้งก้อน"""
+    sess = session or _ensure_requests()
+    url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download"
+    resp = None
+    try:
+        resp = sess.get(url, stream=True, timeout=timeout, allow_redirects=True)
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        disp_name = _parse_content_disposition_filename(resp.headers.get("Content-Disposition", ""))
+        clen = int(resp.headers.get("Content-Length") or 0)
+
+        if "text/html" in ctype or "text/html" in (resp.headers.get("Content-Type", "").lower()):
+            html_chunk = resp.raw.read(65536).decode("utf-8", errors="ignore")
+            err_code, err_msg = _check_drive_auth_or_quota(resp.status_code, resp.url, html_chunk)
+            if err_code:
+                return {'success': False, 'error_code': err_code, 'error_msg': err_msg}
+            action_url, params, warn_name, warn_size = _parse_virus_warning_form(html_chunk)
+            return {
+                'success': True,
+                'is_json': False,
+                'name': warn_name or disp_name,
+                'size': warn_size or clen,
+                'json_data': None,
+                'error_code': '',
+                'error_msg': ''
+            }
+
+        is_small_json = (
+            "application/json" in ctype
+            or disp_name.lower().endswith(".json")
+            or (0 < clen <= 256 * 1024 and "text/plain" in ctype)
+        )
+        if is_small_json:
+            raw_bytes = resp.content
+            txt = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+            if txt.startswith("{"):
+                try:
+                    jdata = json.loads(txt)
+                    return {
+                        'success': True,
+                        'is_json': True,
+                        'name': disp_name or "version.json",
+                        'size': len(raw_bytes),
+                        'json_data': jdata,
+                        'error_code': '',
+                        'error_msg': ''
+                    }
+                except Exception:
+                    pass
+
+        return {
+            'success': True,
+            'is_json': False,
+            'name': disp_name,
+            'size': clen,
+            'json_data': None,
+            'error_code': '',
+            'error_msg': ''
+        }
+    except Exception as e:
+        return {'success': False, 'error_code': 'network_error', 'error_msg': f"ตรวจสอบไฟล์ไม่สำเร็จ: {str(e)}"}
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+
+def _build_manifest_result(jdata, current_version, folder_items=None):
+    """สร้างโครงสร้างผลลัพธ์มาตรฐานจาก JSON Manifest บน Google Drive"""
+    raw_ver = str(jdata.get("tag_name") or jdata.get("version") or jdata.get("latest_version") or "").strip()
+    tag_name = raw_ver if raw_ver.lower().startswith("v") else (f"v{raw_ver}" if raw_ver else "")
+    release_name = str(jdata.get("release_name") or jdata.get("name") or tag_name or "อัปเดตเวอร์ชันใหม่").strip()
+    body = str(jdata.get("changelog") or jdata.get("body") or jdata.get("release_notes") or "ไม่มีบันทึกการเปลี่ยนแปลง").strip()
+    published_at = str(jdata.get("published_at") or jdata.get("date") or "").strip()
+    sha256 = str(jdata.get("sha256") or "").strip().lower()
+
+    asset_name = str(jdata.get("file_name") or jdata.get("asset_name") or "").strip()
+    file_id = str(jdata.get("file_id") or jdata.get("asset_id") or "").strip()
+    raw_dl_url = str(jdata.get("download_url") or jdata.get("asset_url") or "").strip()
+    if not file_id and raw_dl_url:
+        parsed_dl = parse_gdrive_source(raw_dl_url)
+        if parsed_dl['id']:
+            file_id = parsed_dl['id']
+
+    # Fallback: ค้นหาไฟล์ .exe / .zip ในโฟลเดอร์เดียวกันหาก Manifest ไม่ได้ระบุ file_id ตรงๆ
+    if not file_id and not raw_dl_url and folder_items:
+        candidates = [it for it in folder_items if it['name'].lower().endswith(('.exe', '.zip'))]
+        chosen = None
+        if asset_name:
+            for c in candidates:
+                if c['name'].lower() == asset_name.lower():
+                    chosen = c
+                    break
+        if not chosen and candidates:
+            exes = [c for c in candidates if c['name'].lower().endswith('.exe')]
+            zips = [c for c in candidates if c['name'].lower().endswith('.zip')]
+            chosen = (exes[0] if exes else zips[0])
+        if chosen:
+            file_id = chosen['id']
+            asset_name = asset_name or chosen['name']
+
+    asset_size = int(jdata.get("file_size") or jdata.get("size") or 0)
+    asset_url = f"gdrive:{file_id}" if file_id else raw_dl_url
+    update_avail = is_newer_version(raw_ver, current_version) if raw_ver else bool(asset_url)
+
+    return {
+        'success': True,
+        'source_kind': 'folder' if folder_items is not None else 'file',
+        'tag_name': tag_name or "ไม่ระบุเวอร์ชัน",
+        'release_name': release_name,
+        'published_at': published_at,
+        'body': body,
+        'update_available': update_avail,
+        'version_unknown': not bool(raw_ver),
+        'asset_url': asset_url,
+        'file_id': file_id,
+        'asset_name': asset_name or ("LeaveAutomation.exe" if file_id else ""),
+        'asset_size': asset_size,
+        'sha256': sha256,
+        'error_code': '',
+        'error_msg': ''
+    }
+
+
+def _select_best_binary_from_folder(items):
+    """คัดเลือกไฟล์อัปเดต (.exe หรือ .zip) ที่ดีที่สุดและใหม่ที่สุดจากโฟลเดอร์ Google Drive"""
+    candidates = [it for it in items if it['name'].lower().endswith(('.exe', '.zip'))]
+    if not candidates:
+        return None
+
+    def _rank(it):
+        name_low = it['name'].lower()
+        ver = extract_version_from_filename(it['name'])
+        ver_tup = parse_version_tuple(ver) if ver else (0, 0, 0)
+        is_main = 1 if 'leaveautomation' in name_low else 0
+        is_exe = 1 if name_low.endswith('.exe') else 0
+        return (1 if ver else 0, ver_tup, is_main, is_exe, name_low)
+
+    candidates.sort(key=_rank, reverse=True)
+    return candidates[0]
+
+
+def check_gdrive_update(gdrive_source, current_version):
+    """
+    ตรวจสอบการอัปเดตเวอร์ชันล่าสุดจาก Google Drive (รองรับทั้งลิงก์โฟลเดอร์, ลิงก์ version.json, และลิงก์ไฟล์ .exe/.zip โดยตรง)
+    """
+    parsed = parse_gdrive_source(gdrive_source)
+    if parsed['kind'] == 'invalid':
+        return {
+            'success': False,
+            'error_code': 'invalid_url',
+            'error_msg': (
+                "รูปแบบลิงก์หรือ ID ของ Google Drive ไม่ถูกต้อง\n"
+                "กรุณาวางลิงก์โฟลเดอร์ หรือลิงก์ไฟล์ Google Drive (https://drive.google.com/...)"
+            )
+        }
+
+    try:
+        sess = _ensure_requests()
+    except Exception as e:
+        return {'success': False, 'error_code': 'missing_dep', 'error_msg': str(e)}
+
+    # กรณี Direct HTTP URL ที่ไม่ใช่ลิงก์มาตรฐาน Drive (เช่น direct manifest URL)
+    if parsed['kind'] == 'direct_url':
+        try:
+            r = sess.get(parsed['url'], timeout=15)
+            r.raise_for_status()
+            if r.text.strip().startswith("{"):
+                return _build_manifest_result(json.loads(r.text), current_version)
+            fname = _parse_content_disposition_filename(r.headers.get("Content-Disposition", "")) or os.path.basename(parsed['url'].split("?")[0])
+            ver = extract_version_from_filename(fname)
+            return {
+                'success': True,
+                'source_kind': 'direct_url',
+                'tag_name': f"v{ver}" if ver else "ไฟล์ล่าสุดจากลิงก์",
+                'release_name': fname or "ไฟล์อัปเดตล่าสุด",
+                'published_at': "",
+                'body': f"พร้อมดาวน์โหลดไฟล์อัปเดตโดยตรง: {fname}",
+                'update_available': is_newer_version(ver, current_version) if ver else True,
+                'version_unknown': not bool(ver),
+                'asset_url': parsed['url'],
+                'file_id': "",
+                'asset_name': fname or "LeaveAutomation.exe",
+                'asset_size': int(r.headers.get("Content-Length") or 0),
+                'sha256': "",
+                'error_code': '',
+                'error_msg': ''
+            }
+        except Exception as e:
+            return {'success': False, 'error_code': 'network_error', 'error_msg': f"ไม่สามารถเชื่อมต่อ URL ได้: {str(e)}"}
+
+    # กรณี Folder หรือ unknown_id -> ลองตรวจสอบแบบโฟลเดอร์ก่อน
+    if parsed['kind'] in ('folder', 'unknown_id'):
+        folder_res = list_gdrive_public_folder(parsed['id'], session=sess)
+        if folder_res['success']:
+            items = folder_res['items']
+            # 1) ค้นหา version.json / update.json / manifest.json
+            manifest_item = None
+            for it in items:
+                if it['name'].lower() in ('version.json', 'update.json', 'manifest.json'):
+                    manifest_item = it
+                    break
+
+            if manifest_item:
+                txt, e_code, e_msg = _fetch_gdrive_text(manifest_item['id'], session=sess)
+                if txt:
+                    try:
+                        jdata = json.loads(txt)
+                        res = _build_manifest_result(jdata, current_version, folder_items=items)
+                        if res.get('file_id') and not res.get('asset_size'):
+                            meta = probe_gdrive_file_meta(res['file_id'], session=sess)
+                            if meta.get('success') and meta.get('size'):
+                                res['asset_size'] = meta['size']
+                        return res
+                    except Exception:
+                        pass
+
+            # 2) ไม่มี version.json -> คัดเลือกไฟล์ .exe / .zip ล่าสุดในโฟลเดอร์อัตโนมัติ
+            best_bin = _select_best_binary_from_folder(items)
+            if not best_bin:
+                return {
+                    'success': True,
+                    'source_kind': 'folder',
+                    'tag_name': f"v{current_version}",
+                    'release_name': "เชื่อมต่อโฟลเดอร์ Google Drive สำเร็จ (ยังไม่มีไฟล์อัปเดต)",
+                    'published_at': "",
+                    'body': (
+                        "เชื่อมต่อโฟลเดอร์ Google Drive สำเร็จแล้ว แต่ยังไม่มีไฟล์ LeaveAutomation.exe, "
+                        "LeaveAutomation.zip หรือ version.json อยู่ภายในโฟลเดอร์\n\n"
+                        "วิธีปล่อยอัปเดต: อัปโหลดไฟล์ LeaveAutomation.zip (หรือ .exe) และ version.json "
+                        "ลงในโฟลเดอร์นี้ได้ทันที"
+                    ),
+                    'update_available': False,
+                    'version_unknown': False,
+                    'asset_url': "",
+                    'file_id': "",
+                    'asset_name': "",
+                    'asset_size': 0,
+                    'sha256': "",
+                    'error_code': '',
+                    'error_msg': ''
+                }
+
+            meta = probe_gdrive_file_meta(best_bin['id'], session=sess)
+            bin_size = meta.get('size', 0) if meta.get('success') else 0
+            bin_ver = extract_version_from_filename(best_bin['name'])
+
+            # ตรวจสอบไฟล์ Release Notes / Changelog ในโฟลเดอร์เดียวกัน (ถ้ามี)
+            notes_body = ""
+            for it in items:
+                if it['name'].lower() in ('release_notes.md', 'changelog.md', 'notes.txt', 'changelog.txt'):
+                    ntxt, _, _ = _fetch_gdrive_text(it['id'], session=sess)
+                    if ntxt:
+                        notes_body = ntxt.strip()[:2500]
+                        break
+
+            if not notes_body:
+                if bin_ver:
+                    notes_body = f"ตรวจพบไฟล์โปรแกรมเวอร์ชัน {bin_ver} บน Google Drive: {best_bin['name']}"
+                else:
+                    notes_body = (
+                        f"ตรวจพบไฟล์โปรแกรมล่าสุดบน Google Drive: {best_bin['name']}\n"
+                        "(ไม่พบไฟล์ version.json หรือเลขเวอร์ชันในชื่อไฟล์ ท่านสามารถกดอัปเดตเพื่อติดตั้งไฟล์ล่าสุดนี้ได้ทันที)"
+                    )
+
+            return {
+                'success': True,
+                'source_kind': 'folder',
+                'tag_name': f"v{bin_ver}" if bin_ver else "ไฟล์ล่าสุดใน Drive",
+                'release_name': f"{best_bin['name']}",
+                'published_at': "",
+                'body': notes_body,
+                'update_available': is_newer_version(bin_ver, current_version) if bin_ver else True,
+                'version_unknown': not bool(bin_ver),
+                'asset_url': f"gdrive:{best_bin['id']}",
+                'file_id': best_bin['id'],
+                'asset_name': best_bin['name'],
+                'asset_size': bin_size,
+                'sha256': "",
+                'error_code': '',
+                'error_msg': ''
+            }
+
+        # ถ้าเป็น folder ชัดเจนแล้ว error (เช่น 401 unauthorized) ให้คืน error กลับไปทันที
+        if parsed['kind'] == 'folder':
+            return {
+                'success': False,
+                'error_code': folder_res.get('error_code', 'error'),
+                'error_msg': folder_res.get('error_msg', 'ไม่สามารถตรวจสอบโฟลเดอร์ Google Drive ได้')
+            }
+
+    # กรณีเป็นลิงก์ไฟล์เดี่ยว (File Link หรือ unknown_id ที่ไม่ใช่ folder)
+    fid = parsed['id']
+    meta = probe_gdrive_file_meta(fid, session=sess)
+    if not meta.get('success'):
+        return {
+            'success': False,
+            'error_code': meta.get('error_code', 'error'),
+            'error_msg': meta.get('error_msg', 'ไม่สามารถตรวจสอบไฟล์บน Google Drive ได้')
+        }
+
+    if meta.get('is_json') and meta.get('json_data'):
+        return _build_manifest_result(meta['json_data'], current_version)
+
+    fname = meta.get('name') or "LeaveAutomation.exe"
+    fver = extract_version_from_filename(fname)
+    return {
+        'success': True,
+        'source_kind': 'file',
+        'tag_name': f"v{fver}" if fver else "ไฟล์ล่าสุดใน Drive",
+        'release_name': fname,
+        'published_at': "",
+        'body': f"พร้อมดาวน์โหลดไฟล์อัปเดตจาก Google Drive: {fname}",
+        'update_available': is_newer_version(fver, current_version) if fver else True,
+        'version_unknown': not bool(fver),
+        'asset_url': f"gdrive:{fid}",
+        'file_id': fid,
+        'asset_name': fname,
+        'asset_size': meta.get('size', 0),
+        'sha256': "",
+        'error_code': '',
+        'error_msg': ''
+    }
+
+
+def _resolve_gdrive_download_stream(sess, file_id, timeout=60):
+    """เปิดสตรีมดาวน์โหลดไฟล์ Google Drive รองรับทั้งไฟล์เล็กและไฟล์ใหญ่ (>100 MB Virus Scan Confirm)"""
+    base_url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+    resp = sess.get(base_url, stream=True, timeout=timeout, allow_redirects=True)
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+
+    if "text/html" in ctype:
+        html_text = resp.text
+        resp.close()
+        err_code, err_msg = _check_drive_auth_or_quota(resp.status_code, resp.url, html_text)
+        if err_code:
+            raise RuntimeError(err_msg)
+
+        action_url, params, _, _ = _parse_virus_warning_form(html_text)
+        if action_url:
+            resp = sess.get(action_url, params=params, stream=True, timeout=timeout, allow_redirects=True)
+            ctype2 = (resp.headers.get("Content-Type") or "").lower()
+            if "text/html" in ctype2:
+                err_html = resp.text[:4000]
+                resp.close()
+                e2, m2 = _check_drive_auth_or_quota(resp.status_code, resp.url, err_html)
+                raise RuntimeError(m2 or "Google Drive ส่งกลับหน้า HTML แทนไฟล์โปรแกรม (ตรวจสอบสิทธิ์การแชร์หรือโควต้าดาวน์โหลด)")
+        else:
+            raise RuntimeError("ไม่สามารถดาวน์โหลดไฟล์จาก Google Drive ได้ (ไฟล์อาจติดสิทธิ์เข้าถึงหรือโควต้าดาวน์โหลดเต็ม)")
+
+    return resp
+
+
+def download_gdrive_file_with_progress(
+    file_id_or_url,
+    dest_path,
+    progress_cb=None,
+    cancel_check=None,
+    expected_size=0,
+    expected_sha256="",
+    timeout=60
+):
+    """
+    ดาวน์โหลดไฟล์อัปเดตจาก Google Drive (หรือ HTTP URL) พร้อมคำนวณ SHA-256 และตรวจสอบ Header ไฟล์ทันที
+    คืนค่า (bool, message)
+    """
+    sess = _ensure_requests()
+    target = str(file_id_or_url or "").strip()
+    is_zip = dest_path.lower().endswith(".zip")
+    is_exe = dest_path.lower().endswith(".exe") or dest_path.lower().endswith(".tmp")
+
+    file_id = ""
+    if target.startswith("gdrive:"):
+        file_id = target[len("gdrive:"):].strip()
+    else:
+        parsed = parse_gdrive_source(target)
+        if parsed['kind'] in ('file', 'unknown_id'):
+            file_id = parsed['id']
+
+    resp = None
+    try:
+        if file_id:
+            resp = _resolve_gdrive_download_stream(sess, file_id, timeout=timeout)
+        else:
+            resp = sess.get(target, stream=True, timeout=timeout, allow_redirects=True)
+            resp.raise_for_status()
+            if "text/html" in (resp.headers.get("Content-Type") or "").lower():
+                raise RuntimeError("ลิงก์ปลายทางส่งกลับมาเป็นหน้าเว็บ HTML ไม่ใช่ไฟล์ติดตั้ง")
+
+        actual_size = int(resp.headers.get("Content-Length") or expected_size or 0)
+        downloaded = 0
+        sha_hasher = hashlib.sha256()
+        first_chunk_checked = False
+        chunk_size = 128 * 1024
+
+        with open(dest_path, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=chunk_size):
+                if cancel_check and cancel_check():
+                    return False, "ยกเลิกการดาวน์โหลดโดยผู้ใช้"
+                if not chunk:
+                    continue
+
+                if not first_chunk_checked:
+                    first_chunk_checked = True
+                    low_head = chunk[:256].lstrip().lower()
+                    if low_head.startswith(b'<!doctype html') or low_head.startswith(b'<html'):
+                        raise RuntimeError("ไฟล์ที่ดาวน์โหลดเป็นหน้า HTML แทนไฟล์ติดตั้ง (ตรวจสอบสิทธิ์การแชร์บน Google Drive)")
+                    if is_zip and not chunk.startswith(b'PK'):
+                        raise RuntimeError("หัวไฟล์ไม่ตรงตามโครงสร้าง ZIP (อาจได้รับไฟล์ผิดประเภทจากเซิร์ฟเวอร์)")
+                    if is_exe and not is_zip and not chunk.startswith(b'MZ'):
+                        raise RuntimeError("หัวไฟล์ไม่ตรงตามโครงสร้าง Windows Executable (MZ Header ไม่ถูกต้อง)")
+
+                f.write(chunk)
+                sha_hasher.update(chunk)
+                downloaded += len(chunk)
+                if progress_cb:
+                    progress_cb(downloaded, actual_size)
+
+        if downloaded == 0:
+            raise RuntimeError("ดาวน์โหลดไฟล์สำเร็จแต่มีขนาด 0 ไบต์")
+
+        if expected_sha256:
+            actual_sha = sha_hasher.hexdigest().lower()
+            if actual_sha != str(expected_sha256).strip().lower():
+                raise RuntimeError(f"ค่า SHA-256 ไม่ตรงกัน (ไฟล์อาจเสียหายระหว่างส่ง): {actual_sha[:12]} != {expected_sha256[:12]}")
+
+        return True, "ดาวน์โหลดไฟล์สำเร็จสมบูรณ์"
+    except Exception as e:
+        if os.path.exists(dest_path):
+            try:
+                os.remove(dest_path)
+            except Exception:
+                pass
+        return False, str(e)
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+
+def generate_version_manifest(binary_path, version, changelog="", file_id="", published_at="", output_json_path=None):
+    """
+    สร้างข้อมูลและไฟล์ version.json (Manifest) สำหรับอัปโหลดขึ้นโฟลเดอร์ Google Drive
+    """
+    size_bytes = os.path.getsize(binary_path) if os.path.exists(binary_path) else 0
+    sha256_hex = ""
+    if os.path.exists(binary_path):
+        h = hashlib.sha256()
+        with open(binary_path, "rb") as f:
+            for blk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(blk)
+        sha256_hex = h.hexdigest()
+
+    ver_clean = str(version).lstrip("vV").strip()
+    manifest = {
+        "version": ver_clean,
+        "tag_name": f"v{ver_clean}",
+        "release_name": f"CNT Leave Automation v{ver_clean}",
+        "published_at": published_at or time.strftime("%Y-%m-%d"),
+        "file_name": os.path.basename(binary_path),
+        "file_id": file_id or "",
+        "file_size": size_bytes,
+        "sha256": sha256_hex,
+        "changelog": changelog or ""
+    }
+    if output_json_path:
+        with open(output_json_path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
+    return manifest
