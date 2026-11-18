@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - อัปเดตให้ `fetch_leave_data_from_cntiweb` วิเคราะห์ `<select name="st">` บนหน้า CNTIWEB และดึงทั้ง **`Complete` + `Waiting Approve`** พร้อมกัน (และยังคงคัดรายการยกเลิก/ไม่อนุมัติ เช่น `Cancel`, `Reject`, `Disapprove`, `ยกเลิก`, `ไม่อนุมัติ` ออกเสมอ)
   - เพิ่มตัวเลือก `☑ รวมรายการสถานะ 'รออนุมัติ' (Waiting Approve) ด้วย` ในหน้าต่างซิงค์ CNTIWEB (ติ๊กเปิดเป็นค่าเริ่มต้น) พร้อมรายงานยอดแยก *"อนุมัติแล้ว / รออนุมัติ"*
   - รองรับการคัดกรองสถานะใน `parse_approval_records` และ `parse_attendance_records` เมื่อนำเข้าไฟล์ Excel จาก CNTIWEB ด้วยเช่นกัน
+- **UI Layout Fix (`app.py`):**
+  - แยกแถวป้าย Pill (`📄 XLSX / XLSM / XLS`, `📦 สูงสุด 50 MB`, `⚡ ตรวจจับคอลัมน์อัตโนมัติ`) ให้วางเต็มความกว้างกล่อง Dropzone ป้องกันการโดนปุ่ม *"เลือกไฟล์"* บีบตัดขอบซ้าย/ขวา โดยคงขนาดตัวอักษรเดิม 100%
 
 ---
 

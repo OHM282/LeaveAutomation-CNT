@@ -7113,9 +7113,12 @@ class ModernCustomTkinterApp:
         dz_container = ctk.CTkFrame(self.dropzone_box, fg_color="transparent", cursor="hand2")
         dz_container.pack(fill="x", padx=14, pady=10)
 
+        dz_top = ctk.CTkFrame(dz_container, fg_color="transparent", cursor="hand2")
+        dz_top.pack(fill="x")
+
         # 1. Left Icon Capsule (ทรงแคปซูลโมเดิร์น ก้อนเมฆอัปโหลดสีฟ้าสบายตา)
         icon_capsule = ctk.CTkFrame(
-            dz_container,
+            dz_top,
             width=54,
             height=54,
             corner_radius=14,
@@ -7138,7 +7141,7 @@ class ModernCustomTkinterApp:
 
         # 2. Right Action Button (แพ็กฝั่งขวาก่อนเพื่อให้ได้ความกว้างเต็ม 130px ไม่โดนบีบ)
         btn_drop_browse = ctk.CTkButton(
-            dz_container,
+            dz_top,
             text="📁 เลือกไฟล์",
             font=ctk.CTkFont(family=self.font_family_bold, size=18, weight="bold"),
             fg_color=self.color_primary,
@@ -7152,13 +7155,13 @@ class ModernCustomTkinterApp:
         btn_drop_browse.pack(side="right", padx=(10, 0))
         add_tooltip(btn_drop_browse, "คลิกเพื่อเปิดหน้าต่างเลือกไฟล์ Excel จากเครื่องคอมพิวเตอร์")
 
-        # 3. Center Text & Tag Pills (ขยายเต็มพื้นที่ที่เหลือ)
-        drop_text_frame = ctk.CTkFrame(dz_container, fg_color="transparent", cursor="hand2")
+        # 3. Center Text (ขยายเต็มพื้นที่ตรงกลางไม่ซ้อนทับขอบ)
+        drop_text_frame = ctk.CTkFrame(dz_top, fg_color="transparent", cursor="hand2")
         drop_text_frame.pack(side="left", fill="both", expand=True)
 
         lbl_drop_prompt = ctk.CTkLabel(
             drop_text_frame,
-            text="ลากไฟล์ Excel มาวางที่นี่ หรือ คลิกเพื่อเปิดเลือกไฟล์",
+            text="ลากไฟล์ Excel มาวางที่นี่ หรือ คลิกเลือกไฟล์",
             font=ctk.CTkFont(family=self.font_family_bold, size=20, weight="bold"),
             text_color=self.color_primary,
             anchor="w",
@@ -7168,59 +7171,59 @@ class ModernCustomTkinterApp:
 
         lbl_drop_sub = ctk.CTkLabel(
             drop_text_frame,
-            text="รองรับไฟล์ Excel ของ STAFF TIME, วันลาอนุมัติ และใบแจ้งเวลาทำงาน",
+            text="รองรับ STAFF TIME, วันลาอนุมัติ และใบแจ้งเวลาทำงาน",
             font=ctk.CTkFont(family=self.font_family, size=16),
             text_color=self.color_text_muted,
             anchor="w",
             cursor="hand2"
         )
-        lbl_drop_sub.pack(anchor="w", fill="x", pady=(1, 4))
+        lbl_drop_sub.pack(anchor="w", fill="x", pady=(1, 0))
 
-        # Tag Pills Row (ชิปแสดงฟอร์แมตที่รองรับและขนาดไฟล์สูงสุด เหมือนเว็บ SaaS)
-        pills_row = ctk.CTkFrame(drop_text_frame, fg_color="transparent", cursor="hand2")
-        pills_row.pack(anchor="w", fill="x")
+        # 4. Tag Pills Row เต็มความกว้างด้านล่าง (ป้องกันข้อความชิปโดนบีบตัดขอบ)
+        pills_row = ctk.CTkFrame(dz_container, fg_color="transparent", cursor="hand2")
+        pills_row.pack(fill="x", pady=(8, 0))
 
         pill_exts = ctk.CTkLabel(
             pills_row,
-            text="[ .XLSX / .XLSM / .XLS ]",
+            text="📄 XLSX / XLSM / XLS",
             font=ctk.CTkFont(family=self.font_family_bold, size=14),
             fg_color=("#E0F2FE", "#1E3A8A"),
             text_color=self.color_primary,
             corner_radius=6,
-            height=24,
-            padx=8,
+            height=26,
+            padx=10,
             cursor="hand2"
         )
-        pill_exts.pack(side="left", padx=(0, 6))
+        pill_exts.pack(side="left", padx=(0, 8))
 
         pill_size = ctk.CTkLabel(
             pills_row,
-            text="[ สูงสุด 50 MB ]",
+            text="📦 สูงสุด 50 MB",
             font=ctk.CTkFont(family=self.font_family, size=14),
             fg_color=("#F1F5F9", "#242C3D"),
             text_color=self.color_text_muted,
             corner_radius=6,
-            height=24,
-            padx=8,
+            height=26,
+            padx=10,
             cursor="hand2"
         )
-        pill_size.pack(side="left", padx=(0, 6))
+        pill_size.pack(side="left", padx=(0, 8))
 
         pill_auto = ctk.CTkLabel(
             pills_row,
-            text="[ ⚡ ตรวจจับคอลัมน์อัตโนมัติ ]",
-            font=ctk.CTkFont(family=self.font_family, size=14),
+            text="⚡ ตรวจจับคอลัมน์อัตโนมัติ",
+            font=ctk.CTkFont(family=self.font_family_bold, size=14),
             fg_color=("#DCFCE7", "#14532D"),
             text_color=self.color_emerald,
             corner_radius=6,
-            height=24,
-            padx=8,
+            height=26,
+            padx=10,
             cursor="hand2"
         )
         pill_auto.pack(side="left")
 
         # ผูกคลิกทุกชิ้นส่วนใน Dropzone เพื่อเรียก browse_main()
-        for _w in (self.dropzone_box, dz_container, icon_capsule, lbl_drop_cloud,
+        for _w in (self.dropzone_box, dz_container, dz_top, icon_capsule, lbl_drop_cloud,
                    drop_text_frame, lbl_drop_prompt, lbl_drop_sub, pills_row,
                    pill_exts, pill_size, pill_auto):
             _w.bind("<Button-1>", lambda e: self.browse_main())
