@@ -1,11 +1,11 @@
 {
-  "version": "1.4.6",
-  "tag_name": "v1.4.6",
-  "release_name": "CNT Leave Automation v1.4.6",
+  "version": "1.4.7",
+  "tag_name": "v1.4.7",
+  "release_name": "CNT Leave Automation v1.4.7",
   "published_at": "2026-11-18",
   "file_name": "LeaveAutomation.zip",
   "file_id": "",
-  "file_size": 141143681,
-  "sha256": "b45bc74d3311794edd3a66b67459b64b0cde9b378ac122950b7d22ecc6f94200",
-  "changelog": "- เพิ่มตัวเลือก ไม่นับวันอาทิตย์ และ ไม่นับวันหยุดบริษัท ในหน้าต่างตรวจเวลา/กรอกชีท ไม่มีแจ้งในระบบ (ติ๊กเปิดเป็นค่าเริ่มต้น และจำค่าถาวร)\n- เปลี่ยนระบบ Auto-Update จาก GitHub มาใช้ Google Drive เต็มรูปแบบ (รองรับลิงก์โฟลเดอร์, version.json และไฟล์ติดตั้งโดยตรง)\n- ปรับปรุงความเสถียร Win32 Drag & Drop และป้องกันข้อผิดพลาดระหว่างอัปเดต"
+  "file_size": 141151403,
+  "sha256": "74f2f86d2f3437242e946ddb144b78adcdd2a8c144fe0fe149f979ec5780fba8",
+  "changelog": "- ดึงข้อมูลวันลาสถานะ Waiting Approve (รออนุมัติ) จากระบบ CNTIWEB มาประมวลผลร่วมกับ Complete อัตโนมัติ (ไม่รวม Cancel/Reject)\n- เพิ่มตัวเลือก ไม่นับวันอาทิตย์ และ ไม่นับวันหยุดบริษัท ในหน้าต่างตรวจเวลา/กรอกชีท ไม่มีแจ้งในระบบ\n- เปลี่ยนระบบอัปเดตโปรแกรมอัตโนมัติ (Auto-Update) เป็น Google Drive เต็มรูปแบบแทน GitHub"
 }

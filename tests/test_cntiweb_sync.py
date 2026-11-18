@@ -5,10 +5,17 @@ from datetime import datetime, date
 import tempfile
 import shutil
 
+from unittest.mock import MagicMock
+
 from cntiweb_sync import (
     load_saved_credentials,
     save_credentials,
     parse_html_table_to_dataframe,
+    parse_leave_status_options,
+    fetch_leave_data_from_cntiweb,
+    fetch_attendance_data_from_cntiweb,
+    is_excluded_leave_status,
+    is_waiting_leave_status,
     export_dataframe_to_excel,
     normalize_dept_code,
     DEFAULT_DEPARTMENTS,
@@ -206,6 +213,123 @@ class TestCNTIWEBSync(unittest.TestCase):
         self.assertEqual(info["start_date"], "2026-10-25")
         self.assertEqual(info["end_date"], "2026-11-14")
         self.assertTrue(info["detected"])
+
+    def test_fetch_leave_includes_waiting_approve_and_excludes_cancelled(self):
+        select_html = """
+        <select name="st">
+            <option value="">-- ทั้งหมด --</option>
+            <option value="1">Waiting Approve</option>
+            <option value="2" selected>Complete</option>
+            <option value="3">Cancel / Reject</option>
+        </select>
+        """
+        html_st2 = f"""
+        {select_html}
+        <table id="tb1">
+            <thead>
+                <tr><th>No</th><th>ชื่อพนักงาน</th><th>ประเภทการลา</th><th>วันที่ลา</th><th>เดือน</th><th>จำนวนวันที่ลา</th><th>สถานะ</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>L.001</td>
+                    <td>A04777 MISS PONGAMPAI SITTITO</td>
+                    <td>ลาป่วย - Sick Leave</td>
+                    <td>2026-11-13 To 2026-11-13</td>
+                    <td>2026-11</td>
+                    <td>1 วัน 0 ชั่วโมง 0 นาที</td>
+                    <td>Complete</td>
+                </tr>
+            </tbody>
+        </table>
+        """
+        html_st1 = f"""
+        {select_html}
+        <table id="tb1">
+            <thead>
+                <tr><th>No</th><th>ชื่อพนักงาน</th><th>ประเภทการลา</th><th>วันที่ลา</th><th>เดือน</th><th>จำนวนวันที่ลา</th><th>สถานะ</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>L.TOMMPQ</td>
+                    <td>A05827 MR. KITTI KANOKCHAN</td>
+                    <td>ลาป่วย - Sick Leave</td>
+                    <td>2026-11-13 To 2026-11-13</td>
+                    <td>2026-11</td>
+                    <td>1 วัน 0 ชั่วโมง 0 นาที</td>
+                    <td><span class="badge">Waiting Approve</span></td>
+                </tr>
+                <tr>
+                    <td>L.CANC01</td>
+                    <td>A09999 MR. CANCEL TEST</td>
+                    <td>ลากิจ - Business Leave</td>
+                    <td>2026-11-13 To 2026-11-13</td>
+                    <td>2026-11</td>
+                    <td>1 วัน 0 ชั่วโมง 0 นาที</td>
+                    <td>Cancel</td>
+                </tr>
+            </tbody>
+        </table>
+        """
+
+        def _fake_get(url, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            if "st=1" in url:
+                resp.text = html_st1
+            else:
+                resp.text = html_st2
+            return resp
+
+        sess = MagicMock()
+        sess.get.side_effect = _fake_get
+
+        # 1. include_waiting=True (ค่าเริ่มต้น) -> ต้องดึงทั้ง Complete (4777) และ Waiting Approve (5827) แต่ตัด Cancel (9999)
+        ok, df, total, msg = fetch_leave_data_from_cntiweb(sess, "2026", "1856", include_waiting=True)
+        self.assertTrue(ok)
+        self.assertEqual(total, 2, f"Expected 2 records, got {total}: {msg}")
+        self.assertIn("รออนุมัติ 1", msg)
+
+        out_xlsx = os.path.join(self.temp_dir, "merged_leave.xlsx")
+        export_dataframe_to_excel(df, out_xlsx)
+        df_read = read_excel_safely(out_xlsx)
+        logs = []
+        records = parse_approval_records(df_read, {date(2026, 11, 13)}, logs.append)
+        emp_ids = [r["emp_id"] for r in records]
+        self.assertEqual(emp_ids, ["4777", "5827"])
+        self.assertTrue(any("Waiting Approve" in m for m in logs))
+
+        # 2. include_waiting=False -> ต้องได้เฉพาะ 4777 (Complete)
+        ok2, df2, total2, _ = fetch_leave_data_from_cntiweb(sess, "2026", "1856", include_waiting=False)
+        self.assertTrue(ok2)
+        self.assertEqual(total2, 1)
+
+    def test_attendance_keeps_waiting_and_skips_cancelled(self):
+        att_html = """
+        <table id="tb1">
+            <thead>
+                <tr><th>ลำดับ</th><th>เลขอ้างอิง</th><th>ชื่อ-นามสกุล</th><th>หน่วยงาน</th><th>ประเภท</th><th>วันที่</th><th>เวลาเข้า-ออก</th><th>หมายเหตุ</th><th>สถานะ</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>1</td><td>#1</td><td>A05686 : ทดสอบ รออนุมัติ</td><td>BU20 (11856)</td><td>ลืมสแกน</td><td>13/11/2026</td><td>07:25</td><td>ลืม</td><td>รออนุมัติ</td></tr>
+                <tr><td>2</td><td>#2</td><td>A09998 : ทดสอบ ยกเลิก</td><td>BU20 (11856)</td><td>ลืมสแกน</td><td>13/11/2026</td><td>07:25</td><td>ลืม</td><td>ยกเลิก</td></tr>
+            </tbody>
+        </table>
+        """
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = att_html
+        sess = MagicMock()
+        sess.get.return_value = resp
+
+        ok, df, total, _ = fetch_attendance_data_from_cntiweb(sess, "1856", "2026-11-01", "2026-11-15", include_waiting=True)
+        self.assertTrue(ok)
+        self.assertEqual(total, 1)
+        out_xlsx = os.path.join(self.temp_dir, "att_wait.xlsx")
+        export_dataframe_to_excel(df, out_xlsx)
+        df_read = read_excel_safely(out_xlsx)
+        recs = parse_attendance_records(df_read, {date(2026, 11, 13)}, lambda m: None)
+        self.assertEqual([r["emp_id"] for r in recs], ["5686"])
+
 
 if __name__ == "__main__":
     unittest.main()

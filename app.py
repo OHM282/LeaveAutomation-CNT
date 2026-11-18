@@ -59,6 +59,7 @@ from openpyxl.utils import get_column_letter
 import pandas as pd
 from PIL import Image, ImageDraw, ImageTk
 import customtkinter as ctk
+from cntiweb_sync import is_excluded_leave_status, is_waiting_leave_status
 from cntiweb_dialog import CNTIWEBSyncDialog
 from auto_updater import (
     DEFAULT_GDRIVE_SOURCE,
@@ -82,7 +83,7 @@ from fluent_ui import (
 )
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - Google Drive)
-APP_VERSION = "1.4.6"
+APP_VERSION = "1.4.7"
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -1542,20 +1543,36 @@ def parse_approval_records(df_appr, target_dates, log_callback):
         header_idx = 1
 
     df_data = df_appr.iloc[header_idx + 1:].copy().reset_index(drop=True)
-    
+    header_vals = [str(x or "").strip().lower() for x in df_appr.iloc[header_idx].values]
+    col_status = -1
+    for h_i, h_v in enumerate(header_vals):
+        if "สถานะ" in h_v or "status" in h_v:
+            col_status = h_i
+            break
+
     col_emp = 1    # Col B: ชื่อพนักงาน
     col_type = 2   # Col C: ประเภทการลา
     col_date = 3   # Col D: วันที่ลา
     col_dur = 5    # Col F: จำนวนวันที่ลา
-    
+    if col_status == -1 and len(header_vals) > 6 and not header_vals[6]:
+        col_status = 6  # Fallback เฉพาะกรณีคอลัมน์ G ไม่มีหัวตารางระบุ (ไม่ชนช่องหมายเหตุ)
+
     records = []
     seen_entries = set()
     skipped_count = 0
     skipped_holiday_leave_count = 0
-    
+    excluded_status_count = 0
+    waiting_approve_count = 0
+
     for row_idx, row in df_data.iterrows():
         if len(row) <= max(col_emp, col_type, col_date):
             continue
+
+        status_raw = str(row[col_status]).strip() if (0 <= col_status < len(row) and pd.notna(row[col_status])) else ""
+        if is_excluded_leave_status(status_raw):
+            excluded_status_count += 1
+            continue
+        is_wait_status = is_waiting_leave_status(status_raw)
             
         emp_raw = row[col_emp]
         type_raw = row[col_type]
@@ -1626,6 +1643,8 @@ def parse_approval_records(df_appr, target_dates, log_callback):
                     skipped_count += 1
                 else:
                     seen_entries.add(entry_key)
+                    if is_wait_status:
+                        waiting_approve_count += 1
                     records.append({
                         'emp_id': emp_id,
                         'emp_raw': str(emp_raw).strip(),
@@ -1633,11 +1652,16 @@ def parse_approval_records(df_appr, target_dates, log_callback):
                         'leave_type_raw': type_raw,
                         'is_partial': is_partial,
                         'hours': hrs,
+                        'leave_status': status_raw,
                         'start_time_raw': str(date_raw),
                         'end_time_raw': str(date_raw)
                     })
             cur_d += timedelta(days=1)
-            
+
+    if excluded_status_count > 0:
+        log_callback(f"ℹ️ ข้ามรายการลาสถานะยกเลิก/ไม่อนุมัติ: {excluded_status_count} รายการ")
+    if waiting_approve_count > 0:
+        log_callback(f"ℹ️ รวมข้อมูลวันลาสถานะรออนุมัติ (Waiting Approve): {waiting_approve_count} วัน (ถือว่ายื่นลาแล้ว)")
     if skipped_holiday_leave_count > 0:
         log_callback(f"ℹ️ ข้ามวันอาทิตย์/วันหยุดบริษัทที่ไม่นับเป็นวันลา (ลาคร่อมวันหยุด): {skipped_holiday_leave_count} วัน")
     if skipped_count > 0:
@@ -1661,16 +1685,25 @@ def parse_attendance_records(df_att, target_dates, log_callback):
         header_idx = 3
 
     df_data = df_att.iloc[header_idx + 1:].copy().reset_index(drop=True)
-    
+    att_headers = [str(x or "").strip().lower() for x in df_att.iloc[header_idx].values]
+    col_att_status = -1
+    for h_i, h_v in enumerate(att_headers):
+        if "สถานะ" in h_v or "status" in h_v:
+            col_att_status = h_i
+            break
+
     col_emp = 2    # Col C: ชื่อ-นามสกุล
     col_type = 4   # Col E: ประเภท
     col_date = 5   # Col F: วันที่
     col_time = 6   # Col G: เวลาเข้า-ออก
-    
+
     records = []
     seen_keys = set()
-    
+
     for row_idx, row in df_data.iterrows():
+        if col_att_status >= 0 and col_att_status < len(row) and pd.notna(row[col_att_status]):
+            if is_excluded_leave_status(row[col_att_status]):
+                continue
         emp_raw = row[col_emp]
         type_raw = row[col_type]
         date_val = row[col_date]

@@ -1,5 +1,21 @@
 # Release Notes: CNT STAFF TIME AUTOMATION
 
+## เวอร์ชัน 1.4.7 (CNTIWEB Waiting Approve Leave Sync)
+**วันที่ปล่อยอัปเดต:** 18 พฤศจิกายน 2026  
+**ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip` | `version.json`  
+**Google Drive Update Folder:** `1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8`  
+**ผู้พัฒนาหลัก:** คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | ติดต่อแจ้งปัญหา: 063-960-4230  
+**สถานะการทดสอบ:** ผ่านการทดสอบครบ 100% (`test_rules.py` 19 Suites + `tests/` 15 Unit Tests)
+
+---
+
+### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.4.7
+- **ดึงวันลาสถานะ "Waiting Approve" (รออนุมัติ) จาก CNTIWEB อัตโนมัติ:**
+  - แก้ปัญหาเดิมที่ซิงค์เฉพาะ `Complete` (`st=2`) ให้ดึงทั้ง `Complete` และ `Waiting Approve` มาประมวลผลในตารางทันที (เนื่องจากถือว่าพนักงานยื่นลาเข้าระบบเรียบร้อยแล้ว ไม่เด้งเป็น "ไม่พบสแกนและไม่ลา" ในชีท `ไม่มีแจ้งในระบบ`)
+  - ยังคงคัดกรองรายการที่ถูก `Cancel` / `Reject` / `ไม่อนุมัติ` / `ยกเลิก` ออกอย่างแม่นยำ และมีตัวเลือกให้ปรับเปิด/ปิดได้ในหน้าต่าง `ซิงค์ CNTIWEB`
+
+---
+
 ## เวอร์ชัน 1.4.6 (Google Drive Auto-Updater & Holiday Anomaly Filter)
 **วันที่ปล่อยอัปเดต:** 18 พฤศจิกายน 2026  
 **ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip` | `version.json`  

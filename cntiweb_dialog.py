@@ -115,7 +115,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         self.font_kpi_val = ctk.CTkFont(family=self.font_family_bold, size=34, weight="bold")
         self.font_kpi_lbl = ctk.CTkFont(family=self.font_family_bold, size=18)
         
-        self.title("☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB ออโต้ (1-Click Sync) - v1.4.5")
+        self.title("☁️ ระบบซิงค์ข้อมูลคลาวด์ CNTIWEB ออโต้ (1-Click Sync) - v1.4.7")
         
         # Responsive geometry guaranteeing 100% visibility of all controls on any screen
         try:
@@ -268,7 +268,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
 
         badge_v = ctk.CTkLabel(
             badge_box,
-            text="v1.4.5 CLOUD",
+            text="v1.4.7 CLOUD",
             font=self.font_body_bold,
             fg_color=("#E0F2FE", "#075985"),
             text_color=self.color_primary,
@@ -549,12 +549,13 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         
         # Checkbox Leave
         self.var_sync_leave = ctk.BooleanVar(value=True)
+        self.var_include_waiting = ctk.BooleanVar(value=True)
         box_l = ctk.CTkFrame(c3_boxes, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8)
-        box_l.grid(row=0, column=0, sticky="ew", padx=(0, 8), pady=4)
+        box_l.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=4)
         
         chk_l = ctk.CTkCheckBox(
             box_l,
-            text="📅 วันลาอนุมัติ (Online Leave System)",
+            text="📅 วันลา (Online Leave System)",
             variable=self.var_sync_leave,
             font=self.font_body_bold,
             checkbox_width=24,
@@ -564,17 +565,30 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             hover_color=self.color_emerald_hover
         )
         chk_l.pack(anchor="w", padx=14, pady=(10, 2))
-        lbl_l_desc = ctk.CTkLabel(box_l, text="ดึงข้อมูลการลาทุกประเภทที่ได้รับการอนุมัติแล้ว (ลาป่วย, ลากิจ, พักร้อน ฯลฯ)", font=self.font_sm, text_color=self.color_text_muted, anchor="w", wraplength=480, justify="left")
-        lbl_l_desc.pack(anchor="w", padx=44, pady=(0, 10))
+        lbl_l_desc = ctk.CTkLabel(box_l, text="ดึงทั้งวันลาที่อนุมัติแล้ว (Complete) และรออนุมัติ (Waiting Approve) ไม่รวมรายการยกเลิก", font=self.font_sm, text_color=self.color_text_muted, anchor="w", wraplength=390, justify="left")
+        lbl_l_desc.pack(anchor="w", fill="x", padx=(44, 12), pady=(0, 4))
+
+        chk_wait = ctk.CTkCheckBox(
+            box_l,
+            text="รวมรายการสถานะ 'รออนุมัติ' (Waiting Approve) ด้วย",
+            variable=self.var_include_waiting,
+            font=self.font_sm,
+            checkbox_width=20,
+            checkbox_height=20,
+            text_color=self.color_emerald,
+            fg_color=self.color_emerald,
+            hover_color=self.color_emerald_hover
+        )
+        chk_wait.pack(anchor="w", padx=(44, 12), pady=(0, 10))
         
         # Checkbox Attendance
         self.var_sync_att = ctk.BooleanVar(value=True)
         box_a = ctk.CTkFrame(c3_boxes, fg_color=self.color_subtle_surface, border_width=1, border_color=self.color_border, corner_radius=8)
-        box_a.grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=4)
+        box_a.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=4)
         
         chk_a = ctk.CTkCheckBox(
             box_a,
-            text="⏰ ใบแจ้งเวลาทำงาน / ลืมสแกน (Attendance Confirmation)",
+            text="⏰ ใบแจ้งเวลาทำงาน / ลืมสแกน (Attendance)",
             variable=self.var_sync_att,
             font=self.font_body_bold,
             checkbox_width=24,
@@ -584,8 +598,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             hover_color=self.color_primary_hover
         )
         chk_a.pack(anchor="w", padx=14, pady=(10, 2))
-        lbl_a_desc = ctk.CTkLabel(box_a, text="ดึงรายการไปปฏิบัติงานนอกสถานที่ และแจ้งลืมสแกนเข้า-ออกที่อนุมัติแล้ว", font=self.font_sm, text_color=self.color_text_muted, anchor="w", wraplength=480, justify="left")
-        lbl_a_desc.pack(anchor="w", padx=44, pady=(0, 10))
+        lbl_a_desc = ctk.CTkLabel(box_a, text="ดึงรายการปฏิบัติงานนอกสถานที่และแจ้งลืมสแกนเข้า-ออก (ทั้งอนุมัติแล้วและรออนุมัติ)", font=self.font_sm, text_color=self.color_text_muted, anchor="w", wraplength=390, justify="left")
+        lbl_a_desc.pack(anchor="w", fill="x", padx=(44, 12), pady=(0, 10))
 
         # ==============================================================
         # BENTO CARD 4: สถานะการประมวลผลสด และ KPI Cards
@@ -795,23 +809,27 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             d1_val = self.ent_d1.get().strip()
             d2_val = self.ent_d2.get().strip()
 
+            include_wait = bool(self.var_include_waiting.get()) if hasattr(self, "var_include_waiting") else True
+            leave_msg_detail = ""
+
             # 2. Fetch Leave Data
             if self.var_sync_leave.get():
-                self._update_status(f"🔄 [3/4] กำลังดึงข้อมูลวันลาอนุมัติ ปี {year_val} (กำลังประมวลผลบนเซิร์ฟเวอร์...)", 0.55, self.color_primary)
-                ok_l, df_l, total_l, msg_l = fetch_leave_data_from_cntiweb(session, year_val, dept_code)
+                self._update_status(f"🔄 [3/4] กำลังดึงข้อมูลวันลา ปี {year_val} (รวมสถานะ Waiting Approve)...", 0.55, self.color_primary)
+                ok_l, df_l, total_l, msg_l = fetch_leave_data_from_cntiweb(session, year_val, dept_code, include_waiting=include_wait)
                 if not ok_l:
                     self._update_status(f"⚠️ ข้อมูลวันลา: {msg_l}", 0.55, self.color_warning)
                 else:
                     self.leave_count = total_l
+                    leave_msg_detail = msg_l
                     leave_out_file = os.path.join(downloads_dir, f"CNTIWEB_Leave_{year_val}_Dept{dept_code}.xlsx")
                     export_dataframe_to_excel(df_l, leave_out_file)
                     self.downloaded_leave_path = leave_out_file
-                    self.lbl_kpi_leave.configure(text=f"{total_l:,} รายการ")
+                    self.after(0, lambda tl=total_l: self.lbl_kpi_leave.configure(text=f"{tl:,} รายการ") if self.winfo_exists() else None)
 
             # 3. Fetch Attendance Data
             if self.var_sync_att.get():
                 self._update_status(f"🔄 [4/4] กำลังดึงใบแจ้งเวลาทำงาน ช่วง {d1_val} ถึง {d2_val}...", 0.8, self.color_primary)
-                ok_a, df_a, total_a, msg_a = fetch_attendance_data_from_cntiweb(session, dept_code, d1_val, d2_val)
+                ok_a, df_a, total_a, msg_a = fetch_attendance_data_from_cntiweb(session, dept_code, d1_val, d2_val, include_waiting=include_wait)
                 if not ok_a:
                     self._update_status(f"⚠️ ใบแจ้งเวลา: {msg_a}", 0.8, self.color_warning)
                 else:
@@ -819,11 +837,12 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
                     att_out_file = os.path.join(downloads_dir, f"CNTIWEB_Attendance_Dept{dept_code}_{d1_val}_{d2_val}.xlsx")
                     export_dataframe_to_excel(df_a, att_out_file)
                     self.downloaded_att_path = att_out_file
-                    self.lbl_kpi_att.configure(text=f"{total_a:,} ฉบับ")
+                    self.after(0, lambda ta=total_a: self.lbl_kpi_att.configure(text=f"{ta:,} ฉบับ") if self.winfo_exists() else None)
 
             # Finish
+            detail_part = f" — {leave_msg_detail}" if leave_msg_detail else ""
             self._update_status(
-                f"🎉 ซิงค์ข้อมูลสำเร็จครบถ้วน! (วันลา: {self.leave_count:,} รายการ, ใบแจ้งเวลา: {self.att_count:,} ฉบับ)",
+                f"🎉 ซิงค์ข้อมูลสำเร็จครบถ้วน! (วันลา: {self.leave_count:,} รายการ, ใบแจ้งเวลา: {self.att_count:,} ฉบับ){detail_part}",
                 1.0,
                 self.color_emerald
             )

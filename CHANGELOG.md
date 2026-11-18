@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.7] - 2026-11-18 (CNTIWEB Waiting Approve Sync Support)
+
+### Added & Fixed
+- **CNTIWEB Leave Sync (`cntiweb_sync.py`, `cntiweb_dialog.py`, `app.py`):**
+  - แก้ปัญหาเดิมที่ CNTIWEB Sync ส่งค่า `&st=2` ทำให้ดึงมาเฉพาะรายการ **`Complete`** และขาดรายการสถานะ **`Waiting Approve` (รออนุมัติ)** ทั้งที่พนักงานยื่นลาเข้าระบบแล้ว
+  - อัปเดตให้ `fetch_leave_data_from_cntiweb` วิเคราะห์ `<select name="st">` บนหน้า CNTIWEB และดึงทั้ง **`Complete` + `Waiting Approve`** พร้อมกัน (และยังคงคัดรายการยกเลิก/ไม่อนุมัติ เช่น `Cancel`, `Reject`, `Disapprove`, `ยกเลิก`, `ไม่อนุมัติ` ออกเสมอ)
+  - เพิ่มตัวเลือก `☑ รวมรายการสถานะ 'รออนุมัติ' (Waiting Approve) ด้วย` ในหน้าต่างซิงค์ CNTIWEB (ติ๊กเปิดเป็นค่าเริ่มต้น) พร้อมรายงานยอดแยก *"อนุมัติแล้ว / รออนุมัติ"*
+  - รองรับการคัดกรองสถานะใน `parse_approval_records` และ `parse_attendance_records` เมื่อนำเข้าไฟล์ Excel จาก CNTIWEB ด้วยเช่นกัน
+
+---
+
 ## [1.4.6] - 2026-11-18 (Google Drive Auto-Updater & Holiday Anomaly Skip Options)
 
 ### Added

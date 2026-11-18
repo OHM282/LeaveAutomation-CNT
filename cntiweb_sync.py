@@ -447,13 +447,17 @@ def parse_html_table_to_dataframe(html_content, table_id="tb1"):
         return pd.DataFrame()
 
     table_html = m.group(1)
-    
+
+    def _clean_cell_text(raw_html):
+        txt = re.sub(r'<[^>]+>', ' ', raw_html).replace('&nbsp;', ' ')
+        return " ".join(txt.split()).strip()
+
     # Headers
     headers = []
     thead_m = re.search(r'<thead[^>]*>(.*?)</thead>', table_html, re.DOTALL | re.IGNORECASE)
     if thead_m:
         th_matches = re.findall(r'<th[^>]*>(.*?)</th>', thead_m.group(1), re.DOTALL | re.IGNORECASE)
-        headers = [re.sub(r'<[^>]+>', '', th).strip() for th in th_matches]
+        headers = [_clean_cell_text(th) for th in th_matches]
 
     # Rows
     tbody_m = re.search(r'<tbody[^>]*>(.*?)</tbody>', table_html, re.DOTALL | re.IGNORECASE)
@@ -462,7 +466,7 @@ def parse_html_table_to_dataframe(html_content, table_id="tb1"):
         tr_matches = re.findall(r'<tr[^>]*>(.*?)</tr>', tbody_m.group(1), re.DOTALL | re.IGNORECASE)
         for tr in tr_matches:
             td_matches = re.findall(r'<td[^>]*>(.*?)</td>', tr, re.DOTALL | re.IGNORECASE)
-            td_clean = [re.sub(r'<[^>]+>', '', td).replace('&nbsp;', ' ').strip() for td in td_matches]
+            td_clean = [_clean_cell_text(td) for td in td_matches]
             if any(td_clean):
                 rows_data.append(td_clean)
 
@@ -480,31 +484,192 @@ def parse_html_table_to_dataframe(html_content, table_id="tb1"):
     return pd.DataFrame()
 
 
-def fetch_leave_data_from_cntiweb(session, year, dept_code, timeout=60):
+def is_excluded_leave_status(status_text):
+    """คืนค่า True หากสถานะเป็นการยกเลิก ไม่อนุมัติ หรือปฏิเสธคำขอ"""
+    s = str(status_text or "").strip().lower()
+    if not s:
+        return False
+    excluded_kws = (
+        "cancel", "reject", "disapprove", "denied", "not approve",
+        "ยกเลิก", "ไม่อนุมัติ", "ปฏิเสธ"
+    )
+    return any(k in s for k in excluded_kws)
+
+
+def is_waiting_leave_status(status_text):
+    """คืนค่า True หากสถานะเป็นการรออนุมัติ (เช่น Waiting Approve, Waiting for approve, รออนุมัติ)"""
+    s = str(status_text or "").strip().lower()
+    if not s or is_excluded_leave_status(s):
+        return False
+    return any(k in s for k in ("wait", "pending", "รออนุมัติ", "รอตรวจสอบ", "รอดำเนินการ"))
+
+
+def parse_leave_status_options(html_text):
     """
-    Fetch approved leave data for specified year and department code.
+    วิเคราะห์ตัวเลือกสถานะจากแท็ก <select name="st"> หรือ <select name="status"> บนหน้าเว็บ CNTIWEB
+    คืนค่า dict: {'approved': [...], 'waiting': [...], 'all': [...], 'excluded': [...]}
+    """
+    res = {'approved': [], 'waiting': [], 'all': [], 'excluded': []}
+    if not html_text:
+        return res
+
+    m_sel = re.search(
+        r'<select[^>]*name=["\'](?:st|status)["\'][^>]*>(.*?)</select>',
+        html_text,
+        re.DOTALL | re.IGNORECASE
+    )
+    if not m_sel:
+        return res
+
+    options = re.findall(r'<option[^>]*value=["\']([^"\']*)["\'][^>]*>(.*?)</option>', m_sel.group(1), re.DOTALL | re.IGNORECASE)
+    for val, raw_lbl in options:
+        v = val.strip()
+        lbl = " ".join(re.sub(r'<[^>]+>', ' ', raw_lbl).replace('&nbsp;', ' ').split()).strip()
+        lbl_low = lbl.lower()
+
+        if is_excluded_leave_status(lbl):
+            res['excluded'].append(v)
+        elif is_waiting_leave_status(lbl):
+            res['waiting'].append(v)
+        elif any(k in lbl_low for k in ("all", "ทั้งหมด", "ทุกสถานะ")) or (v in ("", "0", "all") and lbl.startswith("--")):
+            res['all'].append(v)
+        elif any(k in lbl_low for k in ("complete", "approve", "อนุมัติ")):
+            res['approved'].append(v)
+
+    return res
+
+
+def _find_status_col_index(headers_row):
+    """ค้นหาดัชนีคอลัมน์ 'สถานะ' / 'Status' ในตาราง CNTIWEB"""
+    for idx, h in enumerate(headers_row):
+        h_low = str(h or "").strip().lower()
+        if "สถานะ" in h_low or "status" in h_low:
+            return idx
+    return -1
+
+
+def _merge_and_filter_cntiweb_tables(dfs, include_waiting=True):
+    """
+    รวมผลลัพธ์ตาราง HTML จากหลายสถานะเข้าด้วยกัน ลบแถวซ้ำซ้อน
+    และกรองแถวสถานะยกเลิก/ไม่อนุมัติออก
+    คืนค่า (merged_df, approved_cnt, waiting_cnt, excluded_cnt)
+    """
+    headers = None
+    seen_rows = set()
+    kept_rows = []
+    approved_cnt = 0
+    waiting_cnt = 0
+    excluded_cnt = 0
+
+    for df in dfs:
+        if df is None or df.empty:
+            continue
+        first_row = [str(x or "").strip() for x in df.iloc[0].tolist()]
+        has_header = any(
+            k in " ".join(first_row).lower()
+            for k in ("ชื่อพนักงาน", "ประเภทการลา", "ชื่อ-นามสกุล", "วันที่", "สถานะ", "status")
+        )
+        start_idx = 1 if has_header else 0
+        if headers is None and has_header:
+            headers = first_row
+        col_status = _find_status_col_index(first_row if has_header else (headers or []))
+
+        for i in range(start_idx, len(df)):
+            row_vals = [str(x or "").strip() for x in df.iloc[i].tolist()]
+            if not any(row_vals):
+                continue
+            # ข้ามแถว 'No data available in table' ของ DataTables
+            if len(row_vals) >= 1 and "no data available" in row_vals[0].lower():
+                continue
+
+            status_txt = row_vals[col_status] if (0 <= col_status < len(row_vals)) else ""
+            if is_excluded_leave_status(status_txt):
+                excluded_cnt += 1
+                continue
+
+            is_wait = is_waiting_leave_status(status_txt)
+            if is_wait and not include_waiting:
+                continue
+
+            dedup_key = tuple(row_vals[:max(1, min(len(row_vals), 7))])
+            if dedup_key in seen_rows:
+                continue
+            seen_rows.add(dedup_key)
+            kept_rows.append(row_vals)
+            if is_wait:
+                waiting_cnt += 1
+            else:
+                approved_cnt += 1
+
+    if headers is None and not kept_rows:
+        return pd.DataFrame(), 0, 0, excluded_cnt
+
+    if headers is not None:
+        max_cols = max(len(headers), max((len(r) for r in kept_rows), default=len(headers)))
+        hdr_padded = headers + [""] * (max_cols - len(headers))
+        rows_padded = [r + [""] * (max_cols - len(r)) for r in kept_rows]
+        return pd.DataFrame([hdr_padded] + rows_padded), approved_cnt, waiting_cnt, excluded_cnt
+
+    return pd.DataFrame(kept_rows), approved_cnt, waiting_cnt, excluded_cnt
+
+
+def fetch_leave_data_from_cntiweb(session, year, dept_code, include_waiting=True, timeout=60):
+    """
+    Fetch leave data (both Complete/Approved and optionally Waiting Approve) for specified year and department code.
     Returns (success: bool, df: DataFrame, total_rows: int, message: str)
     """
     norm_dept = normalize_dept_code(dept_code)
-    url = f"{LEAVE_URL}?year={year}&dept={norm_dept}&st=2"
+    base_params = f"year={year}&dept={norm_dept}"
+    url_approved = f"{LEAVE_URL}?{base_params}&st=2"
     try:
-        res = session.get(url, timeout=timeout, verify=False)
-        if res.status_code != 200:
-            return False, pd.DataFrame(), 0, f"HTTP Error {res.status_code} จากหน้าค้นหาการลา"
-        
-        df = parse_html_table_to_dataframe(res.text, table_id="tb1")
-        if df.empty or len(df) <= 1:
-            return True, df, 0, f"ไม่พบข้อมูลวันลาที่ได้รับการอนุมัติของหน่วยงาน {dept_code} ประจำปี {year}"
-        
-        total_records = len(df) - 1 # excluding header row
-        return True, df, total_records, f"ดึงข้อมูลวันลาอนุมัติสำเร็จ {total_records:,} รายการ"
+        res_primary = session.get(url_approved, timeout=timeout, verify=False)
+        if res_primary.status_code != 200:
+            return False, pd.DataFrame(), 0, f"HTTP Error {res_primary.status_code} จากหน้าค้นหาการลา"
+
+        collected_dfs = [parse_html_table_to_dataframe(res_primary.text, table_id="tb1")]
+
+        if include_waiting:
+            st_opts = parse_leave_status_options(res_primary.text)
+            extra_st_vals = [v for v in st_opts['waiting'] if v != "2"]
+            # หากไม่พบ option ที่มีคำว่า waiting แต่พบ dropdown ที่รองรับ "ทั้งหมด"
+            if not extra_st_vals and st_opts['all']:
+                extra_st_vals = [v for v in st_opts['all'] if v != "2"]
+            # Fallback มาตรฐานของ CNTIWEB CodeIgniter: st=1 คือ Waiting Approve
+            if not extra_st_vals and "1" not in st_opts['excluded'] and "1" not in st_opts['approved']:
+                extra_st_vals = ["1"]
+
+            for st_val in extra_st_vals:
+                try:
+                    url_extra = f"{LEAVE_URL}?{base_params}&st={st_val}"
+                    res_extra = session.get(url_extra, timeout=timeout, verify=False)
+                    if res_extra.status_code == 200:
+                        df_extra = parse_html_table_to_dataframe(res_extra.text, table_id="tb1")
+                        if df_extra is not None and not df_extra.empty:
+                            collected_dfs.append(df_extra)
+                except Exception:
+                    pass
+
+        merged_df, app_cnt, wait_cnt, excl_cnt = _merge_and_filter_cntiweb_tables(
+            collected_dfs,
+            include_waiting=include_waiting
+        )
+
+        total_records = app_cnt + wait_cnt
+        if total_records == 0:
+            return True, merged_df, 0, f"ไม่พบข้อมูลวันลาของหน่วยงาน {dept_code} ประจำปี {year}"
+
+        if include_waiting:
+            msg = f"ดึงข้อมูลวันลาสำเร็จ {total_records:,} รายการ (อนุมัติแล้ว {app_cnt:,} • รออนุมัติ {wait_cnt:,})"
+        else:
+            msg = f"ดึงข้อมูลวันลาอนุมัติสำเร็จ {total_records:,} รายการ"
+        return True, merged_df, total_records, msg
     except requests.exceptions.Timeout:
         return False, pd.DataFrame(), 0, "การดึงข้อมูลวันลาหมดเวลา (Server ใช้เวลาประมวลผลนานเกินกำหนด)"
     except Exception as e:
         return False, pd.DataFrame(), 0, f"เกิดข้อผิดพลาดในการดึงข้อมูลวันลา: {str(e)}"
 
 
-def fetch_attendance_data_from_cntiweb(session, dept_code, start_date_str, end_date_str, timeout=45):
+def fetch_attendance_data_from_cntiweb(session, dept_code, start_date_str, end_date_str, include_waiting=True, timeout=45):
     """
     Fetch attendance confirmation requests for specified department and date range.
     Returns (success: bool, df: DataFrame, total_rows: int, message: str)
@@ -515,13 +680,17 @@ def fetch_attendance_data_from_cntiweb(session, dept_code, start_date_str, end_d
         res = session.get(url, timeout=timeout, verify=False)
         if res.status_code != 200:
             return False, pd.DataFrame(), 0, f"HTTP Error {res.status_code} จากหน้ารายงานแจ้งเวลาทำงาน"
-            
-        df = parse_html_table_to_dataframe(res.text, table_id="tb1")
-        if df.empty or len(df) <= 1:
-            return True, df, 0, f"ไม่พบข้อมูลใบแจ้งเวลาทำงานของหน่วยงาน {dept_code} ช่วงวันที่ {start_date_str} ถึง {end_date_str}"
-            
-        total_records = len(df) - 1 # excluding header row
-        return True, df, total_records, f"ดึงข้อมูลใบแจ้งเวลาทำงานสำเร็จ {total_records:,} รายการ"
+
+        df_raw = parse_html_table_to_dataframe(res.text, table_id="tb1")
+        merged_df, app_cnt, wait_cnt, _ = _merge_and_filter_cntiweb_tables(
+            [df_raw],
+            include_waiting=include_waiting
+        )
+        total_records = app_cnt + wait_cnt
+        if total_records == 0:
+            return True, merged_df, 0, f"ไม่พบข้อมูลใบแจ้งเวลาทำงานของหน่วยงาน {dept_code} ช่วงวันที่ {start_date_str} ถึง {end_date_str}"
+
+        return True, merged_df, total_records, f"ดึงข้อมูลใบแจ้งเวลาทำงานสำเร็จ {total_records:,} รายการ"
     except requests.exceptions.Timeout:
         return False, pd.DataFrame(), 0, "การดึงข้อมูลใบแจ้งเวลาทำงานหมดเวลา"
     except Exception as e:
