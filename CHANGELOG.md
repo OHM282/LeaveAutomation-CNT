@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.1] - 2026-12-01 (Default Same-Name Save + Backup Folder & Safe Staging in Main Process)
+
+### Fixed & Improved
+- **Main Save Workflow (`process_all_files`, `app.py`):**
+  - เปลี่ยนค่าเริ่มต้นการบันทึกเป็น **"บันทึกไฟล์จริงชื่อเดิม + สำรองต้นฉบับแยกโฟลเดอร์ `Backup_STAFF_TIME\`"** เพื่อให้ผู้ใช้งานเปิดไฟล์ชื่อเดิมได้ทันทีไม่สับสนเรื่อง `_updated_` และยังมีไฟล์สำรองระบุวัน-เวลาแยกโฟลเดอร์ไว้กู้คืนเสมอ
+  - ยกระดับโหมดบันทึกทั้ง 3 โหมดใน `process_all_files` (`overwrite`, `overwrite_no_backup`, `new_file`) ให้ใช้ **Safe Staging + `restore_workbook_drawings` (มี `xmlns:r` และ normalize พาธ `.rels`) + `verify_excel_package_integrity`** ก่อนแทนที่ไฟล์จริงทุกครั้ง (แก้ปัญหา `unbound prefix: r:id` บน `sheet1.xml` ที่พบใน `v1.4.9`)
+
+---
+
 ## [1.5.0] - 2026-12-01 (Dual-Channel Updater, Adaptive Multi-Monitor Fingerprint UI & Safe Excel Staging/Backup)
 
 ### Added & Fixed

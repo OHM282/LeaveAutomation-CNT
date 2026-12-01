@@ -88,7 +88,7 @@ from fluent_ui import (
 )
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - GitHub + Google Drive)
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -3303,7 +3303,7 @@ def get_employee_details(emp_query, main_filepath, approval_filepath=None, atten
 # -------------------------------------------------------------
 
 def process_all_files(main_filepath, approval_filepath=None, attendance_filepath=None, 
-                      save_mode='new_file', col_config=None, log_callback=None, progress_callback=None):
+                      save_mode='overwrite', col_config=None, log_callback=None, progress_callback=None):
     """
     ประมวลผลไฟล์ STAFF TIME ด้วยการลาที่ได้รับการอนุมัติ และ/หรือ ใบแจ้งการมาทำงาน
     ใช้ evaluate_all_records รับประกันว่ารายการที่บันทึกลง Excel ตรงกับรายการที่ Preview 100%
@@ -3323,7 +3323,7 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
         log_callback(f"ไฟล์ใบแจ้งการมาทำงาน: {os.path.basename(attendance_filepath)}")
 
     is_xlsm = str(main_filepath).lower().endswith('.xlsm')
-    orig_drawings = extract_workbook_drawings(main_filepath) if is_xlsm else {}
+    orig_drawings = extract_workbook_drawings(main_filepath)
     wb = openpyxl.load_workbook(main_filepath, keep_vba=is_xlsm)
     sheet_date_map = map_workbook_sheets(wb)
     if not sheet_date_map:
@@ -3437,40 +3437,59 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
         except Exception as e:
             log_callback(f"⚠️ ไม่สามารถอัปเดตชีท 'ไม่มีแจ้งในระบบ' ได้: {e}")
 
-    # บันทึกไฟล์ผลลัพธ์
+    # บันทึกไฟล์ผลลัพธ์ผ่าน Safe Staging + คืนค่า Drawings + ตรวจความสมบูรณ์ OOXML ก่อนแทนที่ไฟล์จริงเสมอ
     dir_name = os.path.dirname(main_filepath)
     base_name = os.path.basename(main_filepath)
     name_only, ext_only = os.path.splitext(base_name)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    staging_filepath = os.path.join(dir_name, f"{name_only}_staging_{timestamp}{ext_only}")
 
-    if save_mode == 'overwrite':
-        backup_path = os.path.join(dir_name, f"{name_only}_backup_{timestamp}{ext_only}")
-        shutil.copy2(main_filepath, backup_path)
-        log_callback(f"\nสร้างไฟล์สำรองเรียบร้อย: {backup_path}")
-        output_filepath = main_filepath
-        log_callback(f"กำลังบันทึกไฟล์ไปที่: {output_filepath} ...")
-        sanitize_summary_sheet_headers(wb)
-        wb.save(output_filepath)
-        wb.close()
-        if is_xlsm and orig_drawings:
-            restore_workbook_drawings(output_filepath, orig_drawings)
-    elif save_mode == 'overwrite_no_backup':
-        log_callback(f"\n⚠️ โหมดบันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup) — เริ่มกระบวนการ Safe Staging เพื่อความปลอดภัยสูงสุด...")
-        staging_filepath = os.path.join(dir_name, f"{name_only}_staging_{timestamp}{ext_only}")
-        log_callback(f"กำลังเขียนข้อมูลลงไฟล์พักข้อมูลชั่วคราว (Safe Staging): {os.path.basename(staging_filepath)} ...")
+    def _save_and_verify_staging():
         sanitize_summary_sheet_headers(wb)
         wb.save(staging_filepath)
         wb.close()
-        if is_xlsm and orig_drawings:
+        if orig_drawings and (orig_drawings.get('files') or orig_drawings.get('sheet_rels')):
             restore_workbook_drawings(staging_filepath, orig_drawings)
-
-        # ตรวจสอบความสมบูรณ์ของ staging file ก่อนแทนที่ไฟล์จริง
         if not os.path.exists(staging_filepath) or os.path.getsize(staging_filepath) == 0:
-            raise IOError("Safe Staging ล้มเหลว: ไฟล์ชั่วคราวไม่สมบูรณ์ ยกเลิกการเขียนทับเพื่อความปลอดภัยของข้อมูล")
+            raise IOError("Safe Staging ล้มเหลว: ไฟล์ชั่วคราวไม่สมบูรณ์ ยกเลิกการบันทึกเพื่อปกป้องไฟล์ต้นฉบับ")
+        pkg_ok, pkg_msg = verify_excel_package_integrity(staging_filepath)
+        if not pkg_ok:
+            try:
+                os.remove(staging_filepath)
+            except Exception:
+                pass
+            raise IOError(f"ตรวจพบโครงสร้างไฟล์ Excel ผิดปกติก่อนบันทึก ({pkg_msg}) — ยกเลิกการเขียนทับเพื่อปกป้องไฟล์ต้นฉบับ")
 
+    if save_mode == 'overwrite':
+        backup_path = create_timestamped_backup(main_filepath)
+        if backup_path:
+            log_callback(f"\n💾 สำรองไฟล์ต้นฉบับเรียบร้อย: Backup_STAFF_TIME\\{os.path.basename(backup_path)}")
+        log_callback(f"กำลังบันทึกไฟล์ชื่อเดิม (Safe Staging): {main_filepath} ...")
+        _save_and_verify_staging()
         try:
-            # ย้ายไฟล์ staging มาเขียนทับ main_filepath แบบ atomic
-            shutil.move(staging_filepath, main_filepath)
+            os.replace(staging_filepath, main_filepath)
+            output_filepath = main_filepath
+            log_callback(f"✅ บันทึกไฟล์จริงชื่อเดิมสำเร็จสมบูรณ์: {main_filepath}")
+        except PermissionError:
+            try:
+                if os.path.exists(staging_filepath):
+                    os.remove(staging_filepath)
+            except Exception:
+                pass
+            raise PermissionError(f"ไม่สามารถบันทึกไฟล์ได้เนื่องจากไฟล์กำลังถูกเปิดใช้งานอยู่ใน Microsoft Excel\nกรุณาปิดโปรแกรม Excel ก่อน แล้วลองใหม่อีกครั้ง:\n{main_filepath}")
+        except Exception as e:
+            try:
+                if os.path.exists(staging_filepath):
+                    os.remove(staging_filepath)
+            except Exception:
+                pass
+            raise IOError(f"เกิดข้อผิดพลาดในการบันทึกไฟล์: {e}")
+    elif save_mode == 'overwrite_no_backup':
+        log_callback(f"\n⚠️ โหมดบันทึกทับไฟล์เดิมโดยตรง (ไม่สร้าง Backup) — เริ่มกระบวนการ Safe Staging เพื่อความปลอดภัยสูงสุด...")
+        log_callback(f"กำลังเขียนข้อมูลลงไฟล์พักข้อมูลชั่วคราว (Safe Staging): {os.path.basename(staging_filepath)} ...")
+        _save_and_verify_staging()
+        try:
+            os.replace(staging_filepath, main_filepath)
             output_filepath = main_filepath
             log_callback(f"✅ บันทึกทับไฟล์ต้นฉบับสำเร็จสมบูรณ์: {main_filepath}")
         except PermissionError:
@@ -3489,12 +3508,9 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
             raise IOError(f"เกิดข้อผิดพลาดในการเขียนทับไฟล์: {e}")
     else:
         output_filepath = os.path.join(dir_name, f"{name_only}_updated_{timestamp}{ext_only}")
-        log_callback(f"กำลังบันทึกไฟล์ไปที่: {output_filepath} ...")
-        sanitize_summary_sheet_headers(wb)
-        wb.save(output_filepath)
-        wb.close()
-        if is_xlsm and orig_drawings:
-            restore_workbook_drawings(output_filepath, orig_drawings)
+        log_callback(f"กำลังบันทึกไฟล์ใหม่ (Safe Staging): {output_filepath} ...")
+        _save_and_verify_staging()
+        os.replace(staging_filepath, output_filepath)
 
     # สร้างรายงาน Audit Report
     report_filename = f"Audit_Report_{timestamp}.xlsx"
@@ -8736,28 +8752,14 @@ class ModernCustomTkinterApp:
         )
         lbl_sm_t.pack(side="left")
 
-        self.save_mode_var = tk.StringVar(value="new_file")
+        self.save_mode_var = tk.StringVar(value="overwrite")
 
         sm_opt_box = ctk.CTkFrame(self.card_save_mode, fg_color="transparent")
         sm_opt_box.pack(fill="x", padx=12, pady=(2, 4))
 
-        r_sm1 = ctk.CTkRadioButton(
-            sm_opt_box,
-            text="บันทึกเป็นไฟล์ใหม่ (_updated_วันที่ - แนะนำและปลอดภัยสูงสุด)",
-            variable=self.save_mode_var,
-            value="new_file",
-            font=self.font_body,
-            radiobutton_width=18,
-            radiobutton_height=18,
-            fg_color=self.color_primary,
-            text_color=self.color_text_primary,
-            command=self.on_save_mode_selected
-        )
-        r_sm1.pack(anchor="w", pady=2)
-
         r_sm2 = ctk.CTkRadioButton(
             sm_opt_box,
-            text="บันทึกทับไฟล์เดิม พร้อมสร้าง Backup (_backup อัตโนมัติ)",
+            text="บันทึกไฟล์จริงชื่อเดิม + สำรองต้นฉบับแยกโฟลเดอร์ Backup_STAFF_TIME (แนะนำ)",
             variable=self.save_mode_var,
             value="overwrite",
             font=self.font_body,
@@ -8768,6 +8770,20 @@ class ModernCustomTkinterApp:
             command=self.on_save_mode_selected
         )
         r_sm2.pack(anchor="w", pady=2)
+
+        r_sm1 = ctk.CTkRadioButton(
+            sm_opt_box,
+            text="บันทึกเป็นไฟล์ใหม่ชื่อ _updated_วันที่เวลา (ไม่แตะไฟล์เดิม)",
+            variable=self.save_mode_var,
+            value="new_file",
+            font=self.font_body,
+            radiobutton_width=18,
+            radiobutton_height=18,
+            fg_color=self.color_primary,
+            text_color=self.color_text_primary,
+            command=self.on_save_mode_selected
+        )
+        r_sm1.pack(anchor="w", pady=2)
 
         r_sm3 = ctk.CTkRadioButton(
             sm_opt_box,
@@ -9320,7 +9336,7 @@ class ModernCustomTkinterApp:
         if not hasattr(self, 'lbl_save_dest_preview'):
             return
         main_p = self.txt_main.get().strip() if hasattr(self, 'txt_main') else ""
-        sm = self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "new_file"
+        sm = self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "overwrite"
 
         if not main_p:
             self.lbl_save_dest_preview.configure(
@@ -9335,12 +9351,12 @@ class ModernCustomTkinterApp:
         if sm == "new_file":
             self.lbl_save_dest_preview.configure(
                 text=f"📁 บันทึกไฟล์ใหม่: {name_only}_updated_วันที่เวลา{ext_only}\n(ไฟล์ต้นฉบับปลอดภัย ไม่ถูกแก้ไขใดๆ)",
-                text_color=("#16865C", "#34D399")
+                text_color=("#0284C7", "#38BDF8")
             )
         elif sm == "overwrite":
             self.lbl_save_dest_preview.configure(
-                text=f"💾 บันทึกทับไฟล์เดิม: {base_name}\n(สร้างไฟล์สำรองอัตโนมัติ: {name_only}_backup_วันที่เวลา{ext_only})",
-                text_color=("#D97706", "#FBBF24")
+                text=f"💾 บันทึกไฟล์จริงชื่อเดิม: {base_name}\n(สำรองต้นฉบับไว้ที่: Backup_STAFF_TIME\\{name_only}_backup_วันที่เวลา{ext_only})",
+                text_color=("#16865C", "#34D399")
             )
         elif sm == "overwrite_no_backup":
             self.lbl_save_dest_preview.configure(
@@ -9637,7 +9653,7 @@ class ModernCustomTkinterApp:
             self.entry_col_code.delete(0, 'end'); self.entry_col_code.insert(0, col_cfg.get('leave_code_col', 'Q'))
             self.entry_start_row.delete(0, 'end'); self.entry_start_row.insert(0, str(col_cfg.get('start_row', '2')))
 
-        sm = settings.get("save_mode", "new_file")
+        sm = settings.get("save_mode", "overwrite")
         if sm in ["new_file", "overwrite", "overwrite_no_backup"]:
             self.save_mode_var.set(sm)
 

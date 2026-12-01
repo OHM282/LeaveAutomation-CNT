@@ -1,5 +1,22 @@
 # Release Notes: CNT STAFF TIME AUTOMATION
 
+## เวอร์ชัน 1.5.1 (Default Same-Name Save with Backup Folder & Full Safe Staging)
+**วันที่ปล่อยอัปเดต:** 1 ธันวาคม 2026  
+**ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip` | `version.json`  
+**ช่องทางอัปเดต:** GitHub Releases (`OHM282/LeaveAutomation-CNT`) + Google Drive (`1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8`)  
+**ผู้พัฒนาหลัก:** คุณวีรวัช ธำรงดุลภาค (WERAWAT THAMRONGDULLAPARK) | ติดต่อแจ้งปัญหา: 063-960-4230  
+**สถานะการทดสอบ:** ผ่านการทดสอบครบ 100% (`test_rules.py` + `tests/` 18 Unit Tests + ทดสอบบนสำเนาไฟล์จริง `STAFF TIME 11876.xlsm` เปิดด้วย Microsoft Excel ผ่าน 0 error)
+
+---
+
+### 🌟 ไฮไลต์สำคัญในเวอร์ชัน 1.5.1
+- **บันทึกไฟล์จริงเป็นชื่อเดิม (ไม่งงไฟล์) + แยกไฟล์สำรองเป็นชื่อใหม่ในโฟลเดอร์ `Backup_STAFF_TIME\` เป็นค่าเริ่มต้น:**
+  - ผู้ใช้เปิดทำงานต่อจากไฟล์ชื่อเดิมได้ทันทีไม่ต้องไล่หาไฟล์ `_updated_` และเก็บไฟล์สำรองต้นฉบับแบบระบุวัน-เวลาแยกไว้ในโฟลเดอร์ `Backup_STAFF_TIME\` อัตโนมัติทุกครั้ง
+- **ป้องกันไฟล์ `.xlsm` เสียหายในทุกขั้นตอนบันทึก (`process_all_files` + `inject_fingerprint_scans_to_workbook`):**
+  - ใช้ Safe Staging + ตรวจความสมบูรณ์ OOXML (`verify_excel_package_integrity`) + เติม `xmlns:r` และ normalize ความสัมพันธ์ Drawing ครบทุกโหมดบันทึก ป้องกันปัญหา `unbound prefix` บน `sheet1.xml` ที่ทำให้ Excel เปิดไฟล์ไม่ได้
+
+---
+
 ## เวอร์ชัน 1.5.0 (Dual-Channel Auto-Updater, Adaptive Multi-Monitor UI & Safe Excel Backup)
 **วันที่ปล่อยอัปเดต:** 1 ธันวาคม 2026  
 **ชื่อไฟล์เผยแพร่:** `LeaveAutomation.exe` | `LeaveAutomation.zip` | `version.json`  

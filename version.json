@@ -1,11 +1,11 @@
 {
-  "version": "1.5.0",
-  "tag_name": "v1.5.0",
-  "release_name": "CNT Leave Automation v1.5.0",
+  "version": "1.5.1",
+  "tag_name": "v1.5.1",
+  "release_name": "CNT Leave Automation v1.5.1",
   "published_at": "2026-12-01",
   "file_name": "LeaveAutomation.zip",
   "file_id": "1CeXTUFmBptL2zfhO69u6-asNuYD1DMlC",
-  "file_size": 141189850,
-  "sha256": "354972ec60bcb9b49b5aa48fac3c3cd5d69a14011d7e844c8d399823a18b79f5",
-  "changelog": "- รองรับอัปเดตอัตโนมัติ 2 ช่องทาง (GitHub Releases + Google Drive) พร้อมสลับช่องทางสำรองอัตโนมัติ\n- แก้ปัญหาหน้าต่างนำเข้าสแกนนิ้วปุ่มหายบนโน้ตบุ๊ก/ต่อจอนอก (Adaptive Multi-Monitor + ปักหมุดแถบปุ่มล่าง)\n- แก้ปัญหาไฟล์ Excel เสียหลังกรอกสแกนนิ้ว (ตัด drawing rel ซ้ำซ้อน + ล้างอักขระ XML ต้องห้าม + ตรวจ OOXML ผ่าน Safe Staging)\n- เพิ่มระบบสำรองไฟล์ต้นฉบับอัตโนมัติแบบระบุวัน-เวลาในโฟลเดอร์ Backup_STAFF_TIME ทุกครั้งก่อนบันทึก"
+  "file_size": 141190380,
+  "sha256": "46de56880c4586ad5a421e4dd5dcc9e304cb051cdf592432e65872b86dabb2d8",
+  "changelog": "- เปลี่ยนโหมดบันทึกหลักเป็น บันทึกไฟล์จริงชื่อเดิม + สำรองต้นฉบับแยกโฟลเดอร์ Backup_STAFF_TIME อัตโนมัติ (ไม่สร้างชื่อไฟล์ _updated_ ให้สับสน)\n- ใช้ Safe Staging + ตรวจความสมบูรณ์ OOXML และซิงค์ปุ่ม Macro/Drawing (พร้อม xmlns:r) ครบทุกโหมดบันทึกใน process_all_files และ inject_fingerprint_scans_to_workbook\n- คงปุ่ม Macro ทั้งหมด (SETUP NEW PERIOD / AUDIT MISSING DATA / USER MANUAL) ครบ 100% ทุกครั้งหลังบันทึก"
 }
