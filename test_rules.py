@@ -8,7 +8,14 @@ from datetime import time, date
 from app import (
     calculate_checkout_time,
     calculate_holiday_checkout_time,
+    calculate_net_work_hours,
+    evaluate_half_day_leave_requirement,
+    is_after_midnight_checkout,
+    normalize_workday_decimal,
+    split_leading_after_midnight_scans,
+    is_partial_leave_afternoon,
     check_fingerprint_scans,
+    parse_attendance_records,
     clean_thai_name,
     check_name_similarity,
     clean_leave_text,
@@ -369,9 +376,9 @@ def test_double_check_actual_and_adjusted_times():
     ws['A1'] = 'AC-No'; ws['B1'] = 'Name'; ws['E1'] = 'Time'; ws['G1'] = 'Leave'
     ws['J1'] = 'Time-In'; ws['K1'] = 'Time-Out'; ws['L1'] = 'Check-in'; ws['M1'] = 'Check-Out'; ws['Q1'] = 'Code'
 
-    # Case 1: 1001 มีค่าจริงใน J='13:00', K='18:30' (แม้ L, M ว่าง และ E ไม่มีสแกน) -> สมบูรณ์ ไม่เป็น anomaly
+    # Case 1: 1001 มีค่าจริงใน J='08:00', K='17:00' (= 8.0 ชม. เต็มวัน แม้ L, M ว่าง และ E ไม่มีสแกน) -> สมบูรณ์ ไม่เป็น anomaly
     ws['A2'] = '1001'; ws['B2'] = 'นาย สมชาย ค่าจริง'; ws['E2'] = 'ไม่ได้แสกน'
-    ws['J2'] = '13:00'; ws['K2'] = '18:30'; ws['L2'] = None; ws['M2'] = None; ws['G2'] = ''; ws['Q2'] = '=+P2-1'
+    ws['J2'] = '08:00'; ws['K2'] = '17:00'; ws['L2'] = None; ws['M2'] = None; ws['G2'] = ''; ws['Q2'] = '=+P2-1'
 
     # Case 2: 1002 มีค่าปรับตามการลาใน L='07:30', M='18:30' (เช่น ลาครึ่งวันเช้า) -> สมบูรณ์ ไม่เป็น anomaly
     ws['A3'] = '1002'; ws['B3'] = 'นางสาว สมศรี ค่าปรับ'; ws['E3'] = 'ไม่ได้แสกน'
@@ -905,6 +912,544 @@ def test_anomaly_sunday_and_holiday_skip_options():
     assert set(written_ids) == {'1001', '1002'}, f"Sheet should contain only 1001 & 1002, got {written_ids}"
 
 
+def test_half_day_incomplete_hours_rule():
+    """
+    ทดสอบกฎใหม่: ทำงานไม่ครบ 8 ชม. (ไม่นับเวลาพักเที่ยง 12:00-13:00) และเข้าข่ายต้องลาครึ่งวัน (ไม่รวมพวกเข้าสาย)
+    - ต้องลาครึ่งวันบ่าย: เช่น 5652 (07:30 - 12:00 = 4.5 ชม., Check-Out='ไม่ได้แสกน') ไม่มีใบลา
+    - ต้องลาครึ่งวันเช้า: เช่น 12:00 - 16:30 (3.5 ชม.) หรือ 13:00 - 18:30 (5.5 ชม.) ไม่มีใบลา
+    - พวกเข้าสาย (เช่น 07:31-16:32 / 08:00-16:30 / 09:30-16:30 / 10:00-16:30) ต้องไม่โดนติดตาม
+    - กรณีทำงานครบ >= 8 ชม. (07:30-16:30, 08:00-17:00, 13:00-21:00) หรือมีใบลา/วันหยุด ต้องไม่โดนติดตาม
+    """
+    import openpyxl
+
+    # 1. ทดสอบคำนวณชั่วโมงทำงานสุทธิ (หักพักเที่ยง 12:00 - 13:00)
+    assert abs(calculate_net_work_hours(7.5, 16.5) - 8.0) < 1e-6, "07:30-16:30 must equal 8.0h"
+    assert abs(calculate_net_work_hours(8.0, 17.0) - 8.0) < 1e-6, "08:00-17:00 must equal 8.0h"
+    assert abs(calculate_net_work_hours(7.5, 12.0) - 4.5) < 1e-6, "07:30-12:00 must equal 4.5h"
+    assert abs(calculate_net_work_hours(7.5, 13.0) - 4.5) < 1e-6, "07:30-13:00 must equal 4.5h (1h break excluded)"
+    assert abs(calculate_net_work_hours(12.0, 16.5) - 3.5) < 1e-6, "12:00-16:30 must equal 3.5h"
+    assert abs(calculate_net_work_hours(13.0, 16.5) - 3.5) < 1e-6, "13:00-16:30 must equal 3.5h"
+    assert abs(calculate_net_work_hours(13.0, 18.5) - 5.5) < 1e-6, "13:00-18:30 must equal 5.5h"
+    assert abs(calculate_net_work_hours(13.0, 21.0) - 8.0) < 1e-6, "13:00-21:00 must equal 8.0h"
+
+    # 2. ทดสอบ evaluate_half_day_leave_requirement
+    assert evaluate_half_day_leave_requirement(7.5, 16.5) is None
+    assert evaluate_half_day_leave_requirement(8.0, 16.5) is None, "เข้าสาย 08:00-16:30 ไม่ต้องตาม"
+    assert evaluate_half_day_leave_requirement(9.5, 16.5) is None, "เข้าสาย 09:30-16:30 ไม่ต้องตาม"
+    assert evaluate_half_day_leave_requirement(13.0, 21.0) is None, "13:00-21:00 ครบ 8 ชม."
+    r_aft = evaluate_half_day_leave_requirement(7.5, 12.0, checkout_explicit_missing=True)
+    assert r_aft and r_aft['half_type'] == 'afternoon' and r_aft['net_hours'] == 4.5
+    r_morn = evaluate_half_day_leave_requirement(12.0, 16.5)
+    assert r_morn and r_morn['half_type'] == 'morning' and r_morn['net_hours'] == 3.5
+
+    # 3. จำลองชีทฟอร์มใหม่ (A-P) ตามภาพจริงของเคส 5652 (05.11.26)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "05.11.26"
+    headers = [
+        (1, 'AC-No'), (2, 'Name'), (3, 'Department'), (4, 'Date'), (5, 'Time'),
+        (7, 'Left'), (8, 'Right'), (9, 'Time-In'), (10, 'Time-Out'),
+        (11, 'Check-in'), (12, 'Check-Out'), (16, 'Total')
+    ]
+    for col_idx, h_text in headers:
+        ws.cell(1, col_idx).value = h_text
+
+    # Row 2 (5652): อภิสรา สุภัทรประทีป -> เช้า 07:30 ออก 12:00, Check-Out='ไม่ได้แสกน', F ว่าง
+    ws.append(['5652', 'อภิสรา สุภัทรประทีป', 'Staff 1856', '05/11/2026', '07:17 07:17 12:08 12:08',
+               None, '07:17', '12:08', '07:30', '12:00', '07:30', 'ไม่ได้แสกน', None, None, None, '=IF(O2=0,0,O2-1)'])
+    # Row 3 (5652_raw): กรณี formula ไม่ถูก cache (เช่น data_only=False ใน process_all_files) แต่มีสแกนดิบ
+    ws.append(['5653', 'ทดสอบ สูตรยังไม่แคล', 'Staff 1856', '05/11/2026', '07:17 12:08',
+               None, '=LEFT(E3,5)', '=RIGHT(E3,5)', '=IF(...)', '=IF(...)', '=IF(...)', '=IF(...)', None, None, None, '=IF(O3=0,0,O3-1)'])
+    # Row 4 (2001): เข้า >= 12:00 ออก 16:30 ไม่มีใบลา -> ต้องลาครึ่งวันเช้า
+    ws.append(['2001', 'สมชาย ขาดเช้าสี่โมงครึ่ง', 'Staff 1856', '05/11/2026', '12:00 16:35',
+               None, '12:00', '16:35', '12:00', '16:30', '12:00', '16:30', None, None, None, '=IF(O4=0,0,O4-1)'])
+    # Row 5 (2002): เข้า 13:00 ออก 18:30 (5.5 ชม.) ไม่มีใบลา -> ต้องลาครึ่งวันเช้า
+    ws.append(['2002', 'สมหญิง ขาดเช้าออกเย็น', 'Staff 1856', '05/11/2026', '12:54 18:31',
+               None, '12:54', '18:31', '13:00', '18:30', '13:00', '18:30', None, None, None, '=IF(O5=0,0,O5-1)'])
+    # Row 6 (2003): เข้า 13:00 ออก 21:00 (8.0 ชม. เต็ม) -> ต้องไม่โดนแจ้ง
+    ws.append(['2003', 'มานะ บ่ายถึงดึกครบ8ชม', 'Staff 1856', '05/11/2026', '12:55 21:05',
+               None, '12:55', '21:05', '13:00', '21:00', '13:00', '21:00', None, None, None, '=IF(O6=0,0,O6-1)'])
+    # Row 7 (6273): เข้าสาย 07:31 - 16:32 (Excel ปัด 08:00 - 16:30 = 7.5 ชม.) -> พวกเข้าสาย ไม่ต้องตาม
+    ws.append(['6273', 'จิรายุทธ เข้าสายหนึ่งนาที', 'Staff 1856', '05/11/2026', '07:31 07:31 16:32',
+               None, '07:31', '16:32', '08:00', '16:30', '08:00', '16:30', None, None, None, '=IF(O7=0,0,O7-1)'])
+    # Row 8 (2004): เข้าสาย 09:30 - 16:30 (6.0 ชม.) -> พวกเข้าสาย ไม่ต้องตาม
+    ws.append(['2004', 'สายมาก สองชั่วโมง', 'Staff 1856', '05/11/2026', '09:15 16:32',
+               None, '09:15', '16:32', '09:30', '16:30', '09:30', '16:30', None, None, None, '=IF(O8=0,0,O8-1)'])
+    # Row 9 (2005): 07:30 - 12:00 แต่มีใบลาครึ่งวันบ่ายใน Col F -> ต้องไม่โดนแจ้ง
+    ws.append(['2005', 'มีใบลา ครึ่งวันบ่าย', 'Staff 1856', '05/11/2026', '07:17 12:08',
+               'ลาพักร้อน 3.5 ชม.', '07:17', '12:08', '07:30', '12:00', '07:30', 'ไม่ได้แสกน', None, None, None, '=IF(O9=0,0,O9-1)'])
+    # Row 10 (2006): 07:30 - 16:30 ปกติครบ 8 ชม. -> ต้องไม่โดนแจ้ง
+    ws.append(['2006', 'ครบแปดชั่วโมง ปกติ', 'Staff 1856', '05/11/2026', '07:12 16:31',
+               None, '07:12', '16:31', '07:30', '16:30', '07:30', '16:30', None, None, None, '=IF(O10=0,0,O10-1)'])
+
+    # ชีทวันหยุดบริษัท (23.10.26 วันปิยมหาราช) เลิก 15:00 (6.5 ชม.) แม้ปิด filter วันหยุดก็ไม่ควรถูกจับข้อหาไม่ครบ 8 ชม.
+    ws_hol = wb.create_sheet("23.10.26")
+    for col_idx, h_text in headers:
+        ws_hol.cell(1, col_idx).value = h_text
+    ws_hol.append(['2007', 'มาทำวันหยุด เลิกบ่าย', 'Staff 1856', '23/10/2026', '08:05 14:00',
+                   None, '08:05', '14:00', '08:30', '14:00', '08:30', '14:00', None, None, None, '=IF(O2=0,0,O2-1)'])
+
+    res = analyze_attendance_anomalies(wb, skip_sunday=False, skip_holiday=False)
+    assert res['success'] is True
+    amap = {a['emp_id']: a for a in res['anomalies']}
+
+    # ต้องตรวจจับ 5652, 5653, 2001, 2002
+    assert '5652' in amap, f"5652 must be flagged! Got keys={list(amap.keys())}"
+    assert amap['5652']['category'] == 'incomplete_hours'
+    assert amap['5652']['item'] == 'ต้องลาครึ่งวันบ่าย'
+    assert '07:30 - 12:00' in amap['5652']['note'] and '4.5 ชม.' in amap['5652']['note']
+
+    assert '5653' in amap and amap['5653']['category'] == 'incomplete_hours'
+    assert '2001' in amap and amap['2001']['item'] == 'ต้องลาครึ่งวันเช้า' and '3.5 ชม.' in amap['2001']['note']
+    assert '2002' in amap and amap['2002']['item'] == 'ต้องลาครึ่งวันเช้า' and '5.5 ชม.' in amap['2002']['note']
+
+    # ต้องไม่จับ 2003, 6273 (เข้าสาย), 2004 (เข้าสาย), 2005 (มีใบลา), 2006 (ครบ 8 ชม.), 2007 (วันหยุด)
+    for ok_id in ['2003', '6273', '2004', '2005', '2006', '2007']:
+        assert ok_id not in amap, f"{ok_id} must NOT be flagged, got {amap.get(ok_id)}"
+
+    # ทดสอบเขียนลงชีท 'ไม่มีแจ้งในระบบ'
+    populate_unrecorded_sheet_in_workbook(wb, filename="CN.11856", create_sheet=True, skip_sunday=True, skip_holiday=True)
+    ws_out = wb['ไม่มีแจ้งในระบบ']
+    rows_out = {str(ws_out.cell(r, 1).value): (ws_out.cell(r, 5).value, ws_out.cell(r, 6).value)
+                for r in range(3, ws_out.max_row + 1) if ws_out.cell(r, 1).value}
+    assert rows_out['5652'][0] == 'ต้องลาครึ่งวันบ่าย'
+    assert '4.5 ชม.' in rows_out['5652'][1]
+
+
+def test_morning_partial_leave_5403_and_afternoon_partial_leave():
+    """
+    ทดสอบเคสจริง 5403 (รุจิรา แร่เพชร 07/11/2026): ลาป่วยเช้า 2 ชม. แล้วสแกนเข้า 09:29 (เช่น '09:29 09:29' หรือ '09:29 16:35')
+    ระบบต้องนับเป็นการลาช่วงเช้า (ปรับ Check-in -> 07:30) ห้ามเข้าใจผิดว่า 09:29 < 13:00 เป็นลาบ่าย!
+    และทดสอบลาบ่าย 2 ชม. ('07:20 14:32') ต้องนับเป็นการลาช่วงบ่าย (ปรับ Check-Out -> 16:30)
+    """
+    import openpyxl
+
+    # 1. ทดสอบ helper is_partial_leave_afternoon โดยตรง
+    assert is_partial_leave_afternoon(2.0, 9 + 29/60.0, 9 + 29/60.0) is False, "5403 single 09:29 + 2h must be morning leave"
+    assert is_partial_leave_afternoon(2.0, 9 + 29/60.0, 16 + 35/60.0) is False, "09:29-16:35 + 2h must be morning leave"
+    assert is_partial_leave_afternoon(2.0, 9 + 29/60.0, 25.5) is False, "09:29-01:30 + 2h must be morning leave"
+    assert is_partial_leave_afternoon(4.5, 12.9, 18.52) is False, "12:54-18:31 + 4.5h must be morning leave"
+    assert is_partial_leave_afternoon(2.0, 7 + 20/60.0, 14 + 32/60.0) is True, "07:20-14:32 + 2h must be afternoon leave"
+    assert is_partial_leave_afternoon(3.5, 7.3, 12.08) is True, "07:18-12:05 + 3.5h must be afternoon leave"
+    assert is_partial_leave_afternoon(4.5, 7 + 20/60.0, 7 + 20/60.0) is True, "single 07:20 + 4.5h must be afternoon leave"
+
+    # 2. ทดสอบ evaluate_all_records บนตารางฟอร์มใหม่ (A-P) ตามเคส 5403
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "07.11.26"
+    headers = [
+        (1, 'AC-No'), (2, 'Name'), (3, 'Department'), (4, 'Date'), (5, 'Time'),
+        (7, 'Left'), (8, 'Right'), (9, 'Time-In'), (10, 'Time-Out'),
+        (11, 'Check-in'), (12, 'Check-Out'), (16, 'Total')
+    ]
+    for col_idx, h_text in headers:
+        ws.cell(1, col_idx).value = h_text
+
+    # Row 2 (5403): สแกน '09:29 09:29', Check-in เดิม='09:30', Check-Out เคยถูกตั้งผิดเป็น 16:30 (ไม่ใช่สูตร)
+    ws.append(['5403', 'รุจิรา แร่เพชร', 'Staff 1856', '07/11/2026', '09:29 09:29',
+               None, '09:29', '09:29', '09:30', '09:00', '09:30', time(16, 30), None, None, None, '=IF(O2=0,0,O2-1)'])
+    # Row 3 (5404): ลาเช้า 2 ชม. และสแกนครบ 09:29 16:35 (แถวนี้ L3 มีสูตรมาตรฐาน) -> ต้องปรับ Check-in เป็น 07:30
+    ws.append(['5404', 'ทดสอบ ลาเช้าออกเย็น', 'Staff 1856', '07/11/2026', '09:29 16:35',
+               None, '09:29', '16:35', '09:30', '16:30', '09:30', '=IF(OR(J3="", J3<TIME(16,0,0)), "ไม่ได้แสกน", J3)', None, None, None, '=IF(O3=0,0,O3-1)'])
+    # Row 4 (5405): ลาบ่าย 2 ชม. เข้า 07:20 ออก 14:32 -> ต้องปรับ Check-Out เป็น 16:30
+    ws.append(['5405', 'ทดสอบ ลาบ่ายสองชม', 'Staff 1856', '07/11/2026', '07:20 14:32',
+               None, '07:20', '14:32', '07:30', '14:30', '07:30', '14:30', None, None, None, '=IF(O4=0,0,O4-1)'])
+
+    sheet_date_map = {date(2026, 11, 7): "07.11.26"}
+    leave_records = [
+        {'emp_id': '5403', 'emp_raw': 'A05403 น.ส.รุจิรา แร่เพชร', 'date': date(2026, 11, 7),
+         'leave_type_raw': 'ลาป่วย - Sick Leave', 'is_partial': True, 'hours': 2.0, 'start_time_raw': '2026-11-07 To 2026-11-07'},
+        {'emp_id': '5404', 'emp_raw': 'A05404 ทดสอบ ลาเช้าออกเย็น', 'date': date(2026, 11, 7),
+         'leave_type_raw': 'ลาป่วย - Sick Leave', 'is_partial': True, 'hours': 2.0, 'start_time_raw': '2026-11-07 To 2026-11-07'},
+        {'emp_id': '5405', 'emp_raw': 'A05405 ทดสอบ ลาบ่ายสองชม', 'date': date(2026, 11, 7),
+         'leave_type_raw': 'ลาป่วย - Sick Leave', 'is_partial': True, 'hours': 2.0, 'start_time_raw': '2026-11-07 To 2026-11-07'},
+    ]
+
+    summary, items = evaluate_all_records(wb, sheet_date_map, leave_records, [])
+    assert summary['updates_count'] == 3, f"Expected 3 updates, got {summary}"
+    by_id = {it['emp_id']: it['cell_updates'] for it in items}
+
+    # 5403 ต้องปรับ Check-in (K2) = 07:30 และคืนค่าสูตรให้ Check-Out (L2) ที่เคยถูกฝังผิดเป็น 16:30
+    assert by_id['5403'].get('K2') == time(7, 30), f"5403 must adjust K2 to 07:30, got {by_id['5403']}"
+    assert by_id['5403'].get('L2') == '=IF(OR(J2="", J2<TIME(16,0,0)), "ไม่ได้แสกน", J2)', f"5403 must restore L2 formula, got {by_id['5403']}"
+    assert by_id['5403'].get('F2') == 'ลาป่วย 2 ชม.'
+
+    # 5404 ต้องปรับ K3 = 07:30
+    assert by_id['5404'].get('K3') == time(7, 30), f"5404 must adjust K3 to 07:30, got {by_id['5404']}"
+    assert 'L3' not in by_id['5404']
+
+    # 5405 ต้องปรับ Check-Out L4 = 16:30
+    assert by_id['5405'].get('L4') == time(16, 30), f"5405 must adjust L4 to 16:30, got {by_id['5405']}"
+    assert 'K4' not in by_id['5405']
+
+
+def test_after_midnight_checkout_until_0400():
+    """
+    ทดสอบเกณฑ์เลิกงานหลังเที่ยงคืนถึง 04:00 น. ของอีกวัน (00:00 - 04:00 น. นับเป็นขาออกต่อเนื่อง 24:00 - 28:00):
+    1. calculate_checkout_time ปัดลงช่วงละ 30 นาทีในช่วง 00:00 - 04:00 น.
+    2. check_fingerprint_scans รับรู้สแกน 00:00 - 04:00 เป็น has_out=True และเรียง latest_dec ถูกต้อง
+    3. merge_scan_times เรียงสแกน 07:20 กับ 01:30 เป็น '07:20 01:30' (ไม่กลับด้าน)
+    4. parse_attendance_records ส่งใบแจ้ง 01:45 / 04:00 ลงช่องออก (M) และ 04:30 ลงช่องเข้า (L)
+    5. analyze_attendance_anomalies และ evaluate_all_records รองรับสแกนเลิกงานถึง 04:00 น. โดยไม่ฟ้องผิดปกติ
+    """
+    import pandas as pd
+    import openpyxl
+
+    # 1. calculate_checkout_time
+    assert calculate_checkout_time("00:25") == time(0, 0)
+    assert calculate_checkout_time("01:45") == time(1, 30)
+    assert calculate_checkout_time("03:15") == time(3, 0)
+    assert calculate_checkout_time("04:00") == time(4, 0)
+    assert calculate_checkout_time("04:15") == time(16, 30)  # หลัง 04:00 ไม่ใช่เลิกดึกกะเมื่อวาน
+    assert calculate_checkout_time("15:45") == time(16, 30)
+
+    # 2. check_fingerprint_scans
+    h_in, h_out, scans, e_min, e_max = check_fingerprint_scans("07:20 01:30")
+    assert h_in is True and h_out is True, f"07:20 01:30 failed: h_in={h_in}, h_out={h_out}"
+    assert abs(e_min - (7 + 20/60.0)) < 1e-6 and abs(e_max - 25.5) < 1e-6
+
+    h_in, h_out, scans, e_min, e_max = check_fingerprint_scans("07:30 04:00")
+    assert h_in is True and h_out is True and abs(e_max - 28.0) < 1e-6
+
+    h_in, h_out, scans, e_min, e_max = check_fingerprint_scans("01:30")
+    assert h_in is False and h_out is True and abs(e_max - 25.5) < 1e-6
+
+    # 3. merge_scan_times ลำดับข้ามเที่ยงคืน
+    assert merge_scan_times("07:20", "01:30") == "07:20 01:30"
+    assert merge_scan_times("01:30", "07:20") == "07:20 01:30"
+    assert merge_scan_times("07:20 18:30", "04:00") == "07:20 18:30 04:00"
+
+    # 4. parse_attendance_records รองรับใบแจ้งเลิกดึก 00:00 - 04:00
+    df_att = pd.DataFrame([
+        ["ลำดับ", "เลขอ้างอิง", "ชื่อ-นามสกุล", "แผนก", "ประเภท", "วันที่", "เวลาเข้า-ออก", "สถานะ"],
+        ["1", "#1", "A01111 : นายสมชาย ดึกหนึ่ง", "BU20", "ลืมสแกน", "07/11/2026", "01:45", "อนุมัติ"],
+        ["2", "#2", "A02222 : นายสมชาย ตีสี่", "BU20", "ลืมสแกน", "07/11/2026", "04:00", "อนุมัติ"],
+        ["3", "#3", "A03333 : นายสมชาย ตีสี่ครึ่ง", "BU20", "ลืมสแกน", "07/11/2026", "04:30", "อนุมัติ"],
+    ])
+    att_recs = parse_attendance_records(df_att, {date(2026, 11, 7)}, lambda m: None)
+    att_map = {r['emp_id']: r for r in att_recs}
+    assert att_map['1111']['target_col'] == 'M' and att_map['1111']['target_time'] == time(1, 30)
+    assert att_map['2222']['target_col'] == 'M' and att_map['2222']['target_time'] == time(4, 0)
+    assert att_map['3333']['target_col'] == 'L' and att_map['3333']['target_time'] == time(7, 30)
+
+    # 5. analyze_attendance_anomalies + evaluate_all_records กับสแกนหลังเที่ยงคืนถึง 04:00
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "07.11.26"
+    headers = [
+        (1, 'AC-No'), (2, 'Name'), (3, 'Department'), (4, 'Date'), (5, 'Time'),
+        (7, 'Left'), (8, 'Right'), (9, 'Time-In'), (10, 'Time-Out'),
+        (11, 'Check-in'), (12, 'Check-Out'), (16, 'Total')
+    ]
+    for col_idx, h_text in headers:
+        ws.cell(1, col_idx).value = h_text
+
+    # 7001: เลิกดึก 01:30 (แม้ Excel Check-Out='ไม่ได้แสกน' และ Time-Out='') -> ครบ 17 ชม. ไม่ผิดปกติ
+    ws.append(['7001', 'สมชาย เลิกตีหนึ่งครึ่ง', 'Staff 1856', '07/11/2026', '07:20 01:30',
+               None, '07:20', '01:30', '07:30', '', '07:30', 'ไม่ได้แสกน', None,
+               '=IF(OR(K2="ไม่ได้แสกน", L2="ไม่ได้แสกน", K2="", L2=""), 0, L2-K2)', '=HOUR(N2)+(MINUTE(N2)/60)', '=IF(O2=0, 0, O2-1)'])
+    # 7002: เลิก 04:00 พอดี -> ครบ 19.5 ชม. ไม่ผิดปกติ
+    ws.append(['7002', 'สมหญิง เลิกตีสี่', 'Staff 1856', '07/11/2026', '07:25 04:00',
+               None, '07:25', '04:00', '07:30', '04:00', '07:30', 'ไม่ได้แสกน', None,
+               '=IF(OR(K3="ไม่ได้แสกน", L3="ไม่ได้แสกน", K3="", L3=""), 0, L3-K3)', '=HOUR(N3)+(MINUTE(N3)/60)', '=IF(O3=0, 0, O3-1)'])
+    # 7003: เข้าบ่าย 13:00 ออก 01:00 (และแถวทดสอบ 00:30) -> 12 ชม. ไม่ผิดปกติ
+    ws.append(['7003', 'มานะ บ่ายถึงดึก', 'Staff 1856', '07/11/2026', '13:00 01:00',
+               None, '13:00', '01:00', '13:00', '01:00', '13:00', 'ไม่ได้แสกน', None,
+               '=IF(OR(K4="ไม่ได้แสกน", L4="ไม่ได้แสกน", K4="", L4=""), 0, L4-K4)', '=HOUR(N4)+(MINUTE(N4)/60)', '=IF(O4=0, 0, O4-1)'])
+    # 7004: สแกนเฉพาะ 02:15 (ลืมสแกนเข้า แต่มีสแกนออกดึก 02:15; Excel Time-Out ว่าง) -> ลืมสแกนเข้า (02:15)
+    ws.append(['7004', 'ปิติ ลืมเข้ามีออกดึก', 'Staff 1856', '07/11/2026', '02:15',
+               None, '02:15', '02:15', '', '', 'ไม่ได้แสกน', 'ไม่ได้แสกน', None, None, None, '=0'])
+    # 7005: สแกน '07:20 01:25' บนฟอร์ม TEST_STAFF_TIME (สูตร MIN(L6, TIME(13,0,0))) -> ต้องฝัง 01:00 + แก้ N6 & P6
+    ws.append(['7005', 'ทดสอบ เลิกตีหนึ่ง', 'Staff 1856', '07/11/2026', '07:20 01:25',
+               None, '07:20', '01:25', '07:30', '', '07:30', '=IF(OR(J6="",J6<=K6),"ไม่ได้แสกน",J6)', None,
+               '=IF(OR(K6="ไม่ได้แสกน", L6="ไม่ได้แสกน", K6="", L6=""), 0, L6-K6)', '=HOUR(N6)+(MINUTE(N6)/60)',
+               '=IF(OR(K6="ไม่ได้แสกน", L6="ไม่ได้แสกน", O6=0), 0, IFERROR(O6 - MAX(0, (MIN(L6, TIME(13,0,0)) - MAX(K6, TIME(12,0,0)))*24), 0))'])
+    # 7006: สแกน '07:20 00:35' -> 00:30 น.
+    ws.append(['7006', 'ทดสอบ หลังเที่ยงคืน', 'Staff 1856', '07/11/2026', '07:20 00:35',
+               None, '07:20', '00:35', '07:30', '', '07:30', 'ไม่ได้แสกน', None,
+               '=IF(OR(K7="ไม่ได้แสกน", L7="ไม่ได้แสกน", K7="", L7=""), 0, L7-K7)', '=HOUR(N7)+(MINUTE(N7)/60)', '=IF(O7=0, 0, O7-1)'])
+
+    res = analyze_attendance_anomalies(wb)
+    amap = {a['emp_id']: a for a in res['anomalies']}
+    for ok_id in ['7001', '7002', '7003', '7005', '7006']:
+        assert ok_id not in amap, f"{ok_id} (late night up to 04:00) must NOT be flagged, got {amap.get(ok_id)}"
+    assert '7004' in amap and amap['7004']['item'] == 'ลืมสแกนเข้า' and '02:15' in amap['7004']['note']
+
+    # ทดสอบ evaluate_all_records:
+    # - ใบแจ้ง 01:30 ของ 7001 ต้องถูกข้าม (มีสแกน 01:30 อยู่แล้ว)
+    # - ระบบฝังเวลาเลิกดึกต้องฝังค่า 01:30 / 04:00 / 01:00 / 02:00 / 01:00 / 00:30 ลงช่อง Check-Out (L) พร้อมปรับสูตรข้ามเที่ยงคืน
+    summary, eval_items = evaluate_all_records(
+        wb, {date(2026, 11, 7): "07.11.26"}, [],
+        [{'emp_id': '7001', 'emp_raw': 'A07001 สมชาย เลิกตีหนึ่งครึ่ง', 'date': date(2026, 11, 7),
+          'target_col': 'M', 'target_time': time(1, 30), 'orig_time': '01:30'}]
+    )
+    assert summary['attend_skips'] == 1
+    assert summary['overnight_updates'] == 6, f"Expected 6 overnight updates (7001-7006), got {summary}"
+    overnight_map = {it['emp_id']: it['cell_updates'] for it in eval_items if it['type'] == 'เลิกดึก/ข้ามวัน'}
+    assert overnight_map['7001']['L2'] == time(1, 30) and 'MOD(L2-K2,1)' in overnight_map['7001']['N2']
+    assert overnight_map['7002']['L3'] == time(4, 0) and 'MOD(L3-K3,1)' in overnight_map['7002']['N3']
+    assert overnight_map['7003']['L4'] == time(1, 0) and 'MOD(L4-K4,1)' in overnight_map['7003']['N4']
+    assert overnight_map['7004']['L5'] == time(2, 0)
+    assert overnight_map['7005']['L6'] == time(1, 0)
+    assert 'MOD(L6-K6,1)' in overnight_map['7005']['N6']
+    assert 'MIN(L6+IF(L6<K6,1,0), TIME(13,0,0))' in overnight_map['7005']['P6']
+    assert overnight_map['7006']['L7'] == time(0, 30) and 'MOD(L7-K7,1)' in overnight_map['7006']['N7']
+
+    # จำลองเขียนค่าลงชีทแล้วรันซ้ำ -> ต้อง idempotent (overnight_updates == 0)
+    for updates in overnight_map.values():
+        for coord, val in updates.items():
+            ws[coord].value = val
+    summary2, _ = evaluate_all_records(wb, {date(2026, 11, 7): "07.11.26"}, [], [])
+    assert summary2['overnight_updates'] == 0, f"Re-run must be idempotent, got {summary2}"
+
+
+def test_cross_day_overnight_transfer_next_sheet():
+    """
+    ทดสอบกรณีเวลาสแกนหลังเที่ยงคืนถึง 04:00 น. ไปอยู่ในตารางของวันถัดไป (D+1):
+    1. split_leading_after_midnight_scans แยกเฉพาะสแกนต้นแถว (00:00 - 04:00) ก่อนเข้างานกลางวัน
+    2. inject_fingerprint_scans_to_workbook ย้าย 01:25 (รวมกรณีแยกหลายบรรทัดและกรณีข้ามวันต่อเนื่อง) กลับไปต่อท้าย D
+    3. analyze_attendance_anomalies ยอมรับเวลาข้ามวัน (ไม่แจ้งลืมสแกนออกบน D และไม่หลงค่า cache 07:30 บน D+1)
+    4. evaluate_all_records อัปเดต E และฝัง Check-Out (01:00) + สูตรบน D, ล้าง E บน D+1, รองรับ 5403 ร่วมด้วย และรันซ้ำ idempotent
+    """
+    import openpyxl
+    import tempfile
+    import os
+
+    # 1. ทดสอบฟังก์ชันแยกสแกนต้นแถวช่วงหลังเที่ยงคืน
+    assert split_leading_after_midnight_scans('01:25') == (['01:25'], [])
+    assert split_leading_after_midnight_scans('01:25 07:30 18:30') == (['01:25'], ['07:30', '18:30'])
+    assert split_leading_after_midnight_scans('01:10 01:25 07:30') == (['01:10', '01:25'], ['07:30'])
+    assert split_leading_after_midnight_scans('07:20 01:25') == ([], ['07:20', '01:25'])
+    assert split_leading_after_midnight_scans('04:01 07:30') == ([], ['04:01', '07:30'])
+
+    # 2. ทดสอบ analyze_attendance_anomalies & evaluate_all_records บนชีทต่อเนื่อง จ.09 -> อ.10 -> พ.11 พ.ย. 2569
+    wb = openpyxl.Workbook()
+    headers = ['AC-No', 'Name', 'Department', 'Date', 'Time', None,
+               'Left', 'Right', 'Time-In', 'Time-Out', 'Check-in', 'Check-Out',
+               'รวมเวลา', 'รวมชม', 'ชั่วโมงจริง', 'Total']
+
+    ws9 = wb.active
+    ws9.title = "09.11.26"  # จันทร์
+    ws9.append(headers)
+    ws10 = wb.create_sheet("10.11.26")  # อังคาร
+    ws10.append(headers)
+    ws11 = wb.create_sheet("11.11.26")  # พุธ
+    ws11.append(headers)
+
+    def _base_formulas(r):
+        return [
+            f'=LEFT(E{r},5)', f'=RIGHT(E{r},5)',
+            '07:30', '', '07:30', f'=IF(OR(J{r}="",J{r}<=K{r}),"ไม่ได้แสกน",J{r})',
+            None, f'=IF(OR(K{r}="ไม่ได้แสกน",L{r}="ไม่ได้แสกน",K{r}="",L{r}=""),0,L{r}-K{r})',
+            f'=HOUR(N{r})+(MINUTE(N{r})/60)',
+            f'=IF(OR(K{r}="ไม่ได้แสกน",L{r}="ไม่ได้แสกน",O{r}=0),0,IFERROR(O{r}-MAX(0,(MIN(L{r},TIME(13,0,0))-MAX(K{r},TIME(12,0,0)))*24),0))'
+        ]
+
+    # แถว 2 (8001): จ.09 เข้า 07:20 | อ.10 มี '01:25 08:15 17:30' (มีค่า cache เดิม 07:30) -> อ.10 เหลือ 08:15 17:30 ไม่ผิดปกติทั้งคู่
+    ws9.append(['8001', 'เอก เลิกตีหนึ่งต่อเช้า', 'Staff 1856', '09/11/2026', '07:20', None] + _base_formulas(2))
+    ws10.append(['8001', 'เอก เลิกตีหนึ่งต่อเช้า', 'Staff 1856', '10/11/2026', '01:25 08:15 17:30', None,
+                 '01:25', '17:30', time(7, 30), time(17, 30), time(7, 30), time(17, 30), None,
+                 '=L2-K2', '=HOUR(N2)+(MINUTE(N2)/60)', '=O2-1'])
+    ws11.append(['8001', 'เอก เลิกตีหนึ่งต่อเช้า', 'Staff 1856', '11/11/2026', '07:25 17:00', None] + _base_formulas(2))
+
+    # แถว 3 (8002): จ.09 เข้า 07:20 | อ.10 มีเฉพาะ '01:25' (และ cache 07:30) -> จ.09 ได้ 01:25 ส่วน อ.10 ล้างออกกลายเป็นไม่พบสแกน
+    ws9.append(['8002', 'โท เลิกตีหนึ่งหยุดวันรุ่งขึ้น', 'Staff 1856', '09/11/2026', '07:20', None] + _base_formulas(3))
+    ws10.append(['8002', 'โท เลิกตีหนึ่งหยุดวันรุ่งขึ้น', 'Staff 1856', '10/11/2026', '01:25', None,
+                 '01:25', '01:25', time(7, 30), '', time(7, 30), 'ไม่ได้แสกน', None, '=0', '=0', '=0'])
+    ws11.append(['8002', 'โท เลิกตีหนึ่งหยุดวันรุ่งขึ้น', 'Staff 1856', '11/11/2026', None, None,
+                 '', '', '', '', 'ไม่ได้แสกน', 'ไม่ได้แสกน', None, '=0', '=0', '=0'])
+
+    # แถว 4 (5403): จ.09 เข้า 09:29 + ลาป่วยเช้า 2 ชม. | อ.10 มี '01:25' -> จ.09 ฝัง Check-in 07:30 และ Check-Out 01:00 + ล้าง อ.10
+    ws9.append(['5403', 'รุจิรา แร่เพชร', 'Staff 1856', '09/11/2026', '09:29 09:29', None,
+                '09:29', '09:29', time(9, 30), time(9, 0), time(9, 30), 'ไม่ได้แสกน', None,
+                '=IF(OR(K4="ไม่ได้แสกน",L4="ไม่ได้แสกน",K4="",L4=""),0,L4-K4)', '=HOUR(N4)+(MINUTE(N4)/60)', '=O4'])
+    ws10.append(['5403', 'รุจิรา แร่เพชร', 'Staff 1856', '10/11/2026', '01:25', None,
+                 '01:25', '01:25', time(7, 30), '', time(7, 30), 'ไม่ได้แสกน', None, '=0', '=0', '=0'])
+    ws11.append(['5403', 'รุจิรา แร่เพชร', 'Staff 1856', '11/11/2026', '07:25 17:00', None] + _base_formulas(4))
+
+    # แถว 5 (8003): อ.10 สแกน '01:25 07:30' ต่อ พ.11 สแกน '02:15 07:30 16:40' (ทำงานดึก 2 คืนซ้อน)
+    ws9.append(['8003', 'ตรี เลิกดึกสองคืนซ้อน', 'Staff 1856', '09/11/2026', '07:20', None] + _base_formulas(5))
+    ws10.append(['8003', 'ตรี เลิกดึกสองคืนซ้อน', 'Staff 1856', '10/11/2026', '01:25 07:30', None,
+                 '01:25', '07:30', time(7, 30), '', time(7, 30), 'ไม่ได้แสกน', None,
+                 '=IF(OR(K5="ไม่ได้แสกน",L5="ไม่ได้แสกน",K5="",L5=""),0,L5-K5)', '=HOUR(N5)+(MINUTE(N5)/60)', '=O5'])
+    ws11.append(['8003', 'ตรี เลิกดึกสองคืนซ้อน', 'Staff 1856', '11/11/2026', '02:15 07:30 16:40', None,
+                 '02:15', '16:40', time(7, 30), time(16, 30), time(7, 30), time(16, 30), None,
+                 '=L5-K5', '=HOUR(N5)+(MINUTE(N5)/60)', '=O5-1'])
+
+    # แถว 6 (8004): จ.09 ไม่มีสแกน (ว่าง) และ อ.10 มี '03:45' -> ห้ามดึง 03:45 กลับไป จ.09 ที่ว่างเปล่า
+    ws9.append(['8004', 'จัตวา ขาดงานวันก่อน', 'Staff 1856', '09/11/2026', None, None,
+                '', '', '', '', 'ไม่ได้แสกน', 'ไม่ได้แสกน', None, '=0', '=0', '=0'])
+    ws10.append(['8004', 'จัตวา ขาดงานวันก่อน', 'Staff 1856', '10/11/2026', '03:45 16:40', None] + _base_formulas(6))
+    ws11.append(['8004', 'จัตวา ขาดงานวันก่อน', 'Staff 1856', '11/11/2026', '07:20 17:00', None] + _base_formulas(6))
+
+    # ตรวจสอบ analyze_attendance_anomalies ก่อนรัน process
+    res_a = analyze_attendance_anomalies(wb)
+    by_emp_sheet = {(a['emp_id'], a['sheet']): a for a in res_a['anomalies']}
+    assert ('8001', '09.11.26') not in by_emp_sheet, f"8001 09.11 must be valid after cross-day carry: {by_emp_sheet.get(('8001', '09.11.26'))}"
+    assert ('8001', '10.11.26') not in by_emp_sheet, f"8001 10.11 (08:15-17:30) must be valid: {by_emp_sheet.get(('8001', '10.11.26'))}"
+    assert ('8002', '09.11.26') not in by_emp_sheet, f"8002 09.11 must be valid after cross-day carry: {by_emp_sheet.get(('8002', '09.11.26'))}"
+    assert by_emp_sheet.get(('8002', '10.11.26'), {}).get('item') == 'ไม่พบสแกนและไม่ลา', (
+        f"8002 10.11 after stripping 01:25 should not falsely say ลืมสแกนออก (07:30), got {by_emp_sheet.get(('8002', '10.11.26'))}"
+    )
+    assert ('8003', '09.11.26') not in by_emp_sheet and ('8003', '10.11.26') not in by_emp_sheet and ('8003', '11.11.26') not in by_emp_sheet
+
+    # ตรวจสอบ evaluate_all_records (ร่วมกับ 5403 ลาป่วย 2 ชม.)
+    leave_5403 = [{
+        'emp_id': '5403', 'emp_raw': 'A05403 นางสาว รุจิรา แร่เพชร',
+        'date': date(2026, 11, 9), 'leave_type_raw': 'ลาป่วย - Sick Leave',
+        'is_partial': True, 'hours': 2.0, 'start_time_raw': '07:30', 'end_time_raw': '09:30'
+    }]
+    date_map = {date(2026, 11, 9): '09.11.26', date(2026, 11, 10): '10.11.26', date(2026, 11, 11): '11.11.26'}
+    summary, eval_items = evaluate_all_records(wb, date_map, leave_5403, [])
+
+    # นำ cell_updates ทั้งหมดลง ws เหมือน process_all_files
+    for it in eval_items:
+        if it['status_type'] == 'update':
+            target_ws = wb[it['sheet']]
+            for coord, val in it['cell_updates'].items():
+                target_ws[coord].value = val
+
+    assert ws9['E2'].value == '07:20 01:25' and ws9['L2'].value == time(1, 0)
+    assert 'MOD(L2-K2,1)' in str(ws9['N2'].value)
+    assert 'MIN(L2+IF(L2<K2,1,0),TIME(13,0,0))' in str(ws9['P2'].value).replace(' ', '')
+    assert ws10['E2'].value == '08:15 17:30'
+
+    assert ws9['E3'].value == '07:20 01:25' and ws9['L3'].value == time(1, 0)
+    assert ws10['E3'].value is None
+
+    # 5403: ทั้งปรับ Check-in เป็น 07:30 (จากใบลาเช้า 2 ชม.) และดึง 01:25 + ฝัง Check-Out 01:00 + ล้าง 10.11
+    assert ws9['F4'].value == 'ลาป่วย 2 ชม.'
+    assert ws9['K4'].value == time(7, 30)
+    assert ws9['E4'].value == '09:29 01:25'
+    assert ws9['L4'].value == time(1, 0)
+    assert 'MOD(L4-K4,1)' in str(ws9['N4'].value)
+    assert ws10['E4'].value is None
+
+    # 8003: คืนแรก 09.11 ได้ 01:25 -> 01:00, คืนสอง 10.11 ได้ 02:15 (จาก 11.11) -> 02:00, 11.11 เหลือ '07:30 16:40'
+    assert ws9['E5'].value == '07:20 01:25' and ws9['L5'].value == time(1, 0)
+    assert ws10['E5'].value == '07:30 02:15' and ws10['L5'].value == time(2, 0)
+    assert ws11['E5'].value == '07:30 16:40'
+
+    # 8004: ห้ามขโมย 03:45 ของ 10.11 ไปใส่ 09.11 ที่ไม่มีสแกน
+    assert ws9['E6'].value is None
+    assert ws10['E6'].value == '03:45 16:40'
+
+    # รันซ้ำครั้งที่ 2 ต้อง idempotent (updates_count == 0)
+    summary_rerun, _ = evaluate_all_records(wb, date_map, leave_5403, [])
+    assert summary_rerun['updates_count'] == 0, f"Expected 0 updates on re-run, got {summary_rerun}"
+    assert summary_rerun['overnight_updates'] == 0
+
+    # 3. ทดสอบ inject_fingerprint_scans_to_workbook ย้าย 00:00 - 04:00 ข้ามวันตอนนำเข้าสแกนดิบ
+    wb_imp = openpyxl.Workbook()
+    ws_d1 = wb_imp.active
+    ws_d1.title = "07.11.26"
+    ws_d1.append(['AC-No', 'Name', 'Department', 'Date', 'Time'])
+    ws_d2 = wb_imp.create_sheet("08.11.26")
+    ws_d2.append(['AC-No', 'Name', 'Department', 'Date', 'Time'])
+    ws_d3 = wb_imp.create_sheet("09.11.26")
+    ws_d3.append(['AC-No', 'Name', 'Department', 'Date', 'Time'])
+
+    with tempfile.NamedTemporaryFile('wb', delete=False, suffix='.xlsx') as f_imp:
+        imp_path = f_imp.name
+    wb_imp.save(imp_path)
+    wb_imp.close()
+
+    import_recs = [
+        # พนักงาน 9001: 07/11 เข้า 07:20, 08/11 มี 3 แถวแยก (18:30, 01:25, 07:30)
+        {'ac_no': '9001', 'name': 'สมศักดิ์ ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 7), 'time': '07:20'},
+        {'ac_no': '9001', 'name': 'สมศักดิ์ ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 8), 'time': '18:30'},
+        {'ac_no': '9001', 'name': 'สมศักดิ์ ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 8), 'time': '01:25'},
+        {'ac_no': '9001', 'name': 'สมศักดิ์ ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 8), 'time': '07:30'},
+        # พนักงาน 9002: 07/11 เข้า 07:25, 08/11 มีเฉพาะ 01:40
+        {'ac_no': '9002', 'name': 'สมศรี ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 7), 'time': '07:25'},
+        {'ac_no': '9002', 'name': 'สมศรี ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 8), 'time': '01:40'},
+        # พนักงาน 9001 คืนที่ 2: 09/11 มี '02:15' -> ย้ายกลับไปต่อ 08/11 เป็น '07:30 18:30 02:15'
+        {'ac_no': '9001', 'name': 'สมศักดิ์ ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 9), 'time': '02:15'},
+        {'ac_no': '9002', 'name': 'สมศรี ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 9), 'time': ''},
+        # พนักงาน 9003: 08/11 เข้า 07:20, 09/11 ว่าง (สำหรับทดสอบนำเข้า D+1 ภายหลัง)
+        {'ac_no': '9003', 'name': 'สมปอง ต่ออีกวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 8), 'time': '07:20'},
+        {'ac_no': '9003', 'name': 'สมปอง ต่ออีกวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 9), 'time': ''},
+    ]
+    res_imp = inject_fingerprint_scans_to_workbook(imp_path, import_recs)
+    assert res_imp['success'] is True and res_imp['overnight_carried'] == 3, f"Unexpected import result: {res_imp}"
+
+    wb_chk = openpyxl.load_workbook(imp_path)
+    chk_d1 = wb_chk["07.11.26"]
+    chk_d2 = wb_chk["08.11.26"]
+    chk_d3 = wb_chk["09.11.26"]
+    m_d1 = {str(chk_d1[f"A{r}"].value): chk_d1[f"E{r}"].value for r in range(2, chk_d1.max_row + 1)}
+    m_d2 = {str(chk_d2[f"A{r}"].value): chk_d2[f"E{r}"].value for r in range(2, chk_d2.max_row + 1)}
+    m_d3 = {str(chk_d3[f"A{r}"].value): chk_d3[f"E{r}"].value for r in range(2, chk_d3.max_row + 1)}
+    assert m_d1['9001'] == '07:20 01:25', f"9001 D1 mismatch: {m_d1}"
+    assert m_d1['9002'] == '07:25 01:40', f"9002 D1 mismatch: {m_d1}"
+    assert m_d2['9001'] == '07:30 18:30 02:15', f"9001 D2 mismatch: {m_d2}"
+    assert not (m_d2.get('9002') or '').strip(), f"9002 D2 should be empty: {m_d2}"
+    assert not (m_d3.get('9001') or '').strip(), f"9001 D3 should be empty: {m_d3}"
+
+    # 3b. ทดสอบนำเข้าเฉพาะวัน D+1 ลงชีทที่มีข้อมูลวัน D อยู่แล้วในสมุดงาน
+    wb_chk.close()
+    res_imp2 = inject_fingerprint_scans_to_workbook(
+        imp_path,
+        [
+            # 9002 วันที่ 08/11 ว่างอยู่ (ไม่ได้ทำงาน 08/11) -> ต้องไม่ย้าย 01:15 จาก 09/11 ไปยัง 08/11
+            {'ac_no': '9002', 'name': 'สมศรี ข้ามวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 9), 'time': '01:15'},
+            # 9003 วันที่ 08/11 มี '07:20' อยู่ใน wb แล้ว -> นำเข้า 09/11 '01:35 07:30 18:00' ต้องย้าย 01:35 ไป 08/11
+            {'ac_no': '9003', 'name': 'สมปอง ต่ออีกวัน', 'dept': 'Staff 1856', 'date': date(2026, 11, 9), 'time': '01:35 07:30 18:00'},
+        ],
+    )
+    assert res_imp2['overnight_carried'] == 1, f"Expected 1 carried from wb lookup, got {res_imp2}"
+    wb_chk2 = openpyxl.load_workbook(imp_path)
+    chk2_d2 = {str(wb_chk2["08.11.26"][f"A{r}"].value): wb_chk2["08.11.26"][f"E{r}"].value for r in range(2, wb_chk2["08.11.26"].max_row + 1)}
+    chk2_d3 = {str(wb_chk2["09.11.26"][f"A{r}"].value): wb_chk2["09.11.26"][f"E{r}"].value for r in range(2, wb_chk2["09.11.26"].max_row + 1)}
+    assert chk2_d3.get('9002') == '01:15', f"9002 should stay on 09.11: {chk2_d3}"
+    assert chk2_d2.get('9003') == '07:20 01:35', f"9003 08.11 should get carried 01:35: {chk2_d2}"
+    assert chk2_d3.get('9003') == '07:30 18:00', f"9003 09.11 should keep daytime scans: {chk2_d3}"
+    wb_chk2.close()
+    os.remove(imp_path)
+
+
+def test_safe_excel_backup_and_ooxml_drawing_integrity():
+    """ทดสอบการล้างอักขระ XML ต้องห้าม, การ normalize พาธ drawing, การสำรองไฟล์ Backup_STAFF_TIME และตรวจแพ็กเกจ OOXML"""
+    import openpyxl, tempfile, os, shutil, zipfile
+    from app import (
+        _normalize_ooxml_target,
+        _sanitize_excel_text,
+        verify_excel_package_integrity,
+    )
+
+    assert _normalize_ooxml_target('xl/worksheets', '../drawings/drawing1.xml') == 'xl/drawings/drawing1.xml'
+    assert _normalize_ooxml_target('xl/worksheets', '/xl/drawings/drawing1.xml') == 'xl/drawings/drawing1.xml'
+    assert _sanitize_excel_text('สมชาย\x00\x0b\x1f ใจดี') == 'สมชาย ใจดี'
+
+    tmp_dir = tempfile.mkdtemp(prefix="cnt_backup_test_")
+    try:
+        wb_path = os.path.join(tmp_dir, "STAFF_TEST.xlsx")
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "08.11.26"
+        ws.append(['AC-No', 'Name', 'Department', 'Date', 'Time'])
+        wb.save(wb_path)
+        wb.close()
+
+        res = inject_fingerprint_scans_to_workbook(wb_path, [
+            {'ac_no': '6109', 'name': 'ศุภฤกษ์\x00 กุลแก', 'dept': 'Staff\x0b1856', 'date': date(2026, 11, 8), 'time': '07:20 14:30'}
+        ])
+        assert res['success'] is True, res
+        assert res.get('backup_file') and os.path.exists(res['backup_file']), f"Backup file missing: {res}"
+        assert 'Backup_STAFF_TIME' in res['backup_file']
+
+        ok_pkg, msg_pkg = verify_excel_package_integrity(wb_path)
+        assert ok_pkg is True, f"Integrity check failed: {msg_pkg}"
+
+        wb_v = openpyxl.load_workbook(wb_path)
+        assert wb_v['08.11.26']['B2'].value == 'ศุภฤกษ์ กุลแก'
+        assert wb_v['08.11.26']['C2'].value == 'Staff1856'
+        assert wb_v['08.11.26']['E2'].value == '07:20 14:30'
+        wb_v.close()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -925,4 +1470,9 @@ if __name__ == "__main__":
     test_fluent_design_tokens_and_components()
     test_overwrite_no_backup_safe_staging()
     test_anomaly_sunday_and_holiday_skip_options()
+    test_half_day_incomplete_hours_rule()
+    test_morning_partial_leave_5403_and_afternoon_partial_leave()
+    test_after_midnight_checkout_until_0400()
+    test_cross_day_overnight_transfer_next_sheet()
+    test_safe_excel_backup_and_ooxml_drawing_integrity()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")

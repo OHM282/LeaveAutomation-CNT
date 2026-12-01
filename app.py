@@ -63,6 +63,7 @@ from cntiweb_sync import is_excluded_leave_status, is_waiting_leave_status
 from cntiweb_dialog import CNTIWEBSyncDialog
 from auto_updater import (
     DEFAULT_GDRIVE_SOURCE,
+    DEFAULT_GITHUB_REPO,
     verify_exe_integrity,
     verify_zip_integrity,
     extract_exe_from_zip,
@@ -71,8 +72,12 @@ from auto_updater import (
     parse_version_tuple,
     is_newer_version,
     check_gdrive_update,
+    check_github_update,
+    check_dual_source_update,
     download_gdrive_file_with_progress,
-    parse_gdrive_source
+    download_update_file_with_progress,
+    parse_gdrive_source,
+    parse_github_repo
 )
 from fluent_ui import (
     FluentDesignTokens,
@@ -82,8 +87,8 @@ from fluent_ui import (
     GameSplashScreen
 )
 
-# ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - Google Drive)
-APP_VERSION = "1.4.7"
+# ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - GitHub + Google Drive)
+APP_VERSION = "1.5.0"
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -389,23 +394,123 @@ def save_app_settings(data):
         pass
 
 
+def _get_monitor_work_area(window, parent=None):
+    """
+    ดึงขอบเขตพื้นที่ใช้งานจริงของจอภาพปัจจุบันในหน่วย physical pixels (ไม่รวม Taskbar และรองรับหลายจอ/พิกัดติดลบ)
+    พร้อมค่า window_scaling (DPI scale เช่น 1.0, 1.25, 1.5, 1.75, 2.0) ที่ CustomTkinter นำไปคูณกับ geometry/minsize
+    คืนค่า (work_left, work_top, work_w_phys, work_h_phys, win_scale)
+    """
+    ref_win = parent if (parent is not None and parent.winfo_exists()) else window
+    try:
+        ref_win.update_idletasks()
+    except Exception:
+        pass
+
+    win_scale = 1.0
+    try:
+        ws_val = float(ctk.ScalingTracker.get_window_dpi_scaling(ref_win))
+        if 0.5 <= ws_val <= 4.0:
+            win_scale = ws_val
+    except Exception:
+        try:
+            ws_val = float(ref_win.winfo_fpixels('1i')) / 96.0
+            if 0.5 <= ws_val <= 4.0:
+                win_scale = ws_val
+        except Exception:
+            win_scale = 1.0
+
+    # รวมตัวคูณจาก CTk.set_window_scaling หากมีการปรับเพิ่มเติม
+    try:
+        ctk_extra = float(getattr(window, "_get_window_scaling", lambda: win_scale)())
+        if 0.5 <= ctk_extra <= 4.0:
+            win_scale = max(win_scale, ctk_extra)
+    except Exception:
+        pass
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class RECT(ctypes.Structure):
+                _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                            ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD),
+                            ("rcMonitor", RECT),
+                            ("rcWork", RECT),
+                            ("dwFlags", wintypes.DWORD)]
+
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetAncestor(ref_win.winfo_id(), 2) or ref_win.winfo_id()
+            hmon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+            if hmon:
+                mi = MONITORINFO()
+                mi.cbSize = ctypes.sizeof(MONITORINFO)
+                if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    rc = mi.rcWork
+                    wl = int(rc.left)
+                    wt = int(rc.top)
+                    ww_phys = max(320, int(rc.right - rc.left))
+                    wh_phys = max(240, int(rc.bottom - rc.top))
+                    return (wl, wt, ww_phys, wh_phys, win_scale)
+        except Exception:
+            pass
+
+    sw = max(640, window.winfo_screenwidth())
+    sh = max(480, window.winfo_screenheight())
+    return (0, 0, sw, max(400, sh - 56), win_scale)
+
+
+def set_adaptive_minsize(window, min_w, min_h, parent=None):
+    """
+    ตั้งค่า minsize ที่ปรับลดอัตโนมัติตามพื้นที่ใช้งานจริงและ DPI Scaling (100%–200%)
+    เพื่อไม่ให้ minsize บังคับหน้าต่างให้สูง/กว้างเกินหน้าจอโน้ตบุ๊กที่ตั้งค่าขยาย 150%–175%
+    """
+    wl, wt, ww_phys, wh_phys, win_scale = _get_monitor_work_area(window, parent=parent)
+    safe_max_w = max(360, int((ww_phys - 40) / win_scale))
+    safe_max_h = max(300, int((wh_phys - 64) / win_scale))
+    adj_w = min(int(min_w), safe_max_w)
+    adj_h = min(int(min_h), safe_max_h)
+    window.minsize(adj_w, adj_h)
+    return adj_w, adj_h
+
+
 def center_window(window, width, height, parent=None):
-    """จัดตำแหน่งหน้าต่างให้อยู่กึ่งกลางหน้าจอหรือกึ่งกลางหน้าต่างแม่ พร้อมปรับขนาดอัตโนมัติไม่ให้ล้นจอ"""
+    """
+    จัดตำแหน่งหน้าต่างให้อยู่กึ่งกลางหน้าจอที่ใช้งานอยู่ (รองรับโน้ตบุ๊กต่อจอนอก, พิกัดติดลบ, DPI 100%-200%)
+    คำนวณหารด้วย win_scale ก่อนส่งให้ CustomTkinter geometry() ป้องกันหน้าต่างขยายล้นขอบจอเมื่อ Windows ตั้ง Scale 150%-175%
+    """
     window.update_idletasks()
-    sw = window.winfo_screenwidth()
-    sh = window.winfo_screenheight()
-    width = min(width, max(820, sw - 60))
-    height = min(height, max(460, sh - 90))
-    if parent:
+    wl, wt, ww_phys, wh_phys, win_scale = _get_monitor_work_area(window, parent=parent)
+
+    max_w_log = max(420, int((ww_phys - 36) / win_scale))
+    max_h_log = max(340, int((wh_phys - 64) / win_scale))
+    width_log = min(int(width), max_w_log)
+    height_log = min(int(height), max_h_log)
+
+    phys_w = int(round(width_log * win_scale))
+    phys_h = int(round(height_log * win_scale))
+
+    if parent and parent.winfo_exists():
         parent.update_idletasks()
-        x = parent.winfo_x() + (parent.winfo_width() - width) // 2
-        y = parent.winfo_y() + (parent.winfo_height() - height) // 2
+        x = parent.winfo_x() + (parent.winfo_width() - phys_w) // 2
+        y = parent.winfo_y() + (parent.winfo_height() - phys_h) // 2
     else:
-        x = (sw - width) // 2
-        y = (sh - height) // 2
-    x = max(20, x)
-    y = max(20, y)
-    window.geometry(f"{width}x{height}+{x}+{y}")
+        x = wl + (ww_phys - phys_w) // 2
+        y = wt + (wh_phys - phys_h) // 2
+
+    # บังคับให้อยู่ภายในขอบเขตพื้นที่ทำงานของจอปัจจุบันเสมอ (รองรับจอซ้าย/บนที่มีพิกัดติดลบ)
+    x = max(wl + 10, min(x, wl + ww_phys - phys_w - 10))
+    y = max(wt + 10, min(y, wt + wh_phys - phys_h - 16))
+
+    if x < 0 or y < 0:
+        # ใช้ tk.Wm.geometry โดยตรงเมื่อพิกัดจอนอกติดลบ (หลีกเลี่ยง CTk ใส่ '+-' ซ้อน)
+        import tkinter as _tk
+        _tk.Wm.geometry(window, f"{phys_w}x{phys_h}{x:+d}{y:+d}")
+    else:
+        window.geometry(f"{width_log}x{height_log}+{x}+{y}")
 
 
 def apply_windows_titlebar_theme(window, theme_mode="system", hex_color=None, text_color=None):
@@ -817,10 +922,350 @@ def to_decimal_hours(val):
     return None
 
 
+AFTER_MIDNIGHT_CHECKOUT_CUTOFF = 4.0  # เวลา 00:00 - 04:00 น. ถือเป็นเวลาเลิกงานหลังเที่ยงคืนของวันเดิม
+
+
+def is_after_midnight_checkout(t_dec):
+    """คืนค่า True หากเป็นเวลาหลังเที่ยงคืนถึง 04:00 น. ของวันถัดไป (00:00 - 04:00)"""
+    return t_dec is not None and 0.0 <= t_dec <= AFTER_MIDNIGHT_CHECKOUT_CUTOFF
+
+
+def normalize_workday_decimal(t_dec):
+    """แปลงเวลาช่วง 00:00 - 04:00 น. เป็น 24.0 - 28.0 ชม. เพื่อเรียงลำดับและคำนวณชั่วโมงทำงานต่อเนื่องข้ามเที่ยงคืน"""
+    if is_after_midnight_checkout(t_dec):
+        return t_dec + 24.0
+    return t_dec
+
+
+def _extract_scan_tokens(scan_val):
+    """แยกเวลาสแกนรูปแบบ HH:MM จากค่าในเซลล์ โดยคงลำดับเดิมไว้"""
+    if scan_val is None:
+        return []
+    if isinstance(scan_val, (time, datetime)):
+        return [f"{scan_val.hour:02d}:{scan_val.minute:02d}"]
+    s = str(scan_val).strip()
+    if not s or s.lower() in ('none', 'nan', '-', 'ไม่ได้แสกน', 'ไม่ได้สแกน'):
+        return []
+    tokens = []
+    for part in re.findall(r'\b\d{1,2}:\d{2}\b', s):
+        hh, mm = part.split(':')
+        h_int, m_int = int(hh), int(mm)
+        if 0 <= h_int <= 23 and 0 <= m_int <= 59:
+            tokens.append(f"{h_int:02d}:{m_int:02d}")
+    return tokens
+
+
+def split_leading_after_midnight_scans(scan_val):
+    """
+    แยกเวลาสแกนช่วงหลังเที่ยงคืนถึง 04:00 น. ที่อยู่ต้นรายการของอีกวัน (D+1)
+    ก่อนจะพบเวลาเข้างานภาคกลางวัน (> 04:00) เช่น:
+    - '01:25' -> (['01:25'], [])
+    - '01:25 07:30 18:30' -> (['01:25'], ['07:30', '18:30'])
+    - '07:20 01:25' -> ([], ['07:20', '01:25'])
+    """
+    tokens = _extract_scan_tokens(scan_val)
+    leading_night = []
+    remaining = []
+    seen_daytime = False
+    for tok in tokens:
+        td = to_decimal_hours(tok)
+        if not seen_daytime and is_after_midnight_checkout(td):
+            leading_night.append(tok)
+        else:
+            seen_daytime = True
+            remaining.append(tok)
+    return leading_night, remaining
+
+
+def _has_daytime_scan_token(tokens):
+    """คืนค่า True หากมีเวลาสแกนที่ไม่ใช่ช่วงหลังเที่ยงคืนถึง 04:00 น. (> 04:00)"""
+    for tok in tokens:
+        td = to_decimal_hours(tok)
+        if td is not None and not is_after_midnight_checkout(td):
+            return True
+    return False
+
+
+def _has_after_midnight_scan_token(tokens):
+    """คืนค่า True หากมีเวลาสแกนช่วงหลังเที่ยงคืนถึง 04:00 น. (00:00 - 04:00)"""
+    for tok in tokens:
+        if is_after_midnight_checkout(to_decimal_hours(tok)):
+            return True
+    return False
+
+
+def _build_workbook_day_scan_index(wb, sheet_date_map, col_config=None, detect_per_sheet=False):
+    """สร้างดัชนีแถวและเวลาสแกนรายวันจากทุกชีทในสมุดงานสำหรับจับคู่ข้ามวัน (D <-> D+1)"""
+    base_cfg = dict(col_config or get_default_column_config())
+    sheets_rows = {}
+    for dt, sheet_name in sorted(sheet_date_map.items()):
+        if sheet_name not in wb.sheetnames:
+            continue
+        ws = wb[sheet_name]
+        s_cfg = detect_daily_sheet_columns(ws, default_cfg=base_cfg) if detect_per_sheet else base_cfg
+        emp_id_col = s_cfg.get('emp_id_col', 'A').upper().strip() or 'A'
+        emp_name_col = s_cfg.get('emp_name_col', 'B').upper().strip() or 'B'
+        scan_col = s_cfg.get('scan_col', 'E').upper().strip() or 'E'
+        checkin_col = s_cfg.get('checkin_col', 'L').upper().strip() or 'L'
+        try:
+            start_row = int(s_cfg.get('start_row', 2))
+        except Exception:
+            start_row = 2
+
+        entries = []
+        by_eid = {}
+        by_name = {}
+        for row in range(start_row, ws.max_row + 1):
+            val_id = ws[f"{emp_id_col}{row}"].value
+            val_name = ws[f"{emp_name_col}{row}"].value
+            eid = extract_emp_id(val_id) if val_id is not None else ""
+            eid_norm = normalize_emp_id(val_id).lstrip('0') if val_id is not None else ""
+            raw_name = str(val_name).strip() if val_name is not None and str(val_name) != 'nan' else ""
+            name_clean = clean_thai_name(raw_name)
+            if not eid and not eid_norm and not name_clean:
+                continue
+            tokens = _extract_scan_tokens(ws[f"{scan_col}{row}"].value)
+            entry = {
+                'sheet': sheet_name,
+                'date': dt,
+                'row': row,
+                'eid': eid,
+                'eid_norm': eid_norm,
+                'raw_name': raw_name,
+                'name_clean': name_clean,
+                'tokens': tokens,
+                'has_checkin': is_valid_time(ws[f"{checkin_col}{row}"].value),
+            }
+            entries.append(entry)
+            if eid and eid not in by_eid:
+                by_eid[eid] = entry
+            if eid_norm and eid_norm not in by_eid:
+                by_eid[eid_norm] = entry
+            if name_clean and name_clean not in by_name:
+                by_name[name_clean] = entry
+
+        sheets_rows[dt] = {
+            'sheet': sheet_name,
+            'entries': entries,
+            'by_eid': by_eid,
+            'by_name': by_name,
+        }
+    return sheets_rows
+
+
+def _collect_cross_day_overnight_transfers(wb, sheet_date_map, col_config=None):
+    """
+    ตรวจจับเวลาสแกนช่วง 00:00 - 04:00 น. ที่ถูกบันทึกอยู่ต้นแถวของวันถัดไป (D+1)
+    แล้วจำลองการย้ายกลับไปต่อท้ายเวลาของวันก่อนหน้า (D = D+1 - 1 วัน) หากวัน D มีเวลาเข้า/สแกนภาคกลางวันอยู่
+    """
+    cfg = col_config if col_config is not None else resolve_workbook_columns(wb)
+    sheets_rows = _build_workbook_day_scan_index(wb, sheet_date_map, cfg, detect_per_sheet=False)
+
+    cur_tokens = {}
+    for dt, info in sheets_rows.items():
+        s_name = info['sheet']
+        for ent in info['entries']:
+            cur_tokens[(s_name, ent['row'])] = list(ent['tokens'])
+
+    effective_scans = {}
+    moved_in_info = {}
+    moved_out_info = {}
+
+    for next_dt in sorted(sheets_rows.keys()):
+        prev_dt = next_dt - timedelta(days=1)
+        prev_info = sheets_rows.get(prev_dt)
+        next_info = sheets_rows.get(next_dt)
+        if not prev_info or not next_info:
+            continue
+
+        prev_sheet = prev_info['sheet']
+        next_sheet = next_info['sheet']
+        for ent in next_info['entries']:
+            next_key = (next_sheet, ent['row'])
+            next_cur_str = " ".join(cur_tokens.get(next_key, []))
+            leading_night, remaining = split_leading_after_midnight_scans(next_cur_str)
+            if not leading_night:
+                continue
+
+            prev_ent = None
+            if ent['eid']:
+                prev_ent = prev_info['by_eid'].get(ent['eid'])
+            if not prev_ent and ent['eid_norm']:
+                prev_ent = prev_info['by_eid'].get(ent['eid_norm'])
+            if not prev_ent and ent['name_clean']:
+                prev_ent = prev_info['by_name'].get(ent['name_clean'])
+            if not prev_ent:
+                continue
+
+            prev_key = (prev_sheet, prev_ent['row'])
+            prev_toks = cur_tokens.get(prev_key, [])
+            prev_has_entry = _has_daytime_scan_token(prev_toks) or prev_ent['has_checkin']
+            prev_already_overnight = _has_after_midnight_scan_token(prev_toks)
+            if not prev_has_entry or prev_already_overnight:
+                continue
+
+            merged_prev_str = merge_scan_times(" ".join(prev_toks), " ".join(leading_night))
+            cur_tokens[prev_key] = _extract_scan_tokens(merged_prev_str)
+            cur_tokens[next_key] = list(remaining)
+
+            in_rec = moved_in_info.setdefault(prev_key, {
+                'moved_tokens': [],
+                'from_sheet': next_sheet,
+                'from_date': next_dt,
+            })
+            for tok in leading_night:
+                if tok not in in_rec['moved_tokens']:
+                    in_rec['moved_tokens'].append(tok)
+
+            moved_out_info[next_key] = {
+                'moved_tokens': list(leading_night),
+                'to_sheet': prev_sheet,
+                'to_date': prev_dt,
+            }
+
+    for key in set(moved_in_info.keys()) | set(moved_out_info.keys()):
+        val_str = " ".join(cur_tokens.get(key, [])) or None
+        effective_scans[key] = val_str
+        if key in moved_in_info:
+            moved_in_info[key]['new_scan'] = val_str
+        if key in moved_out_info:
+            moved_out_info[key]['new_scan'] = val_str
+
+    return {
+        'effective_scans': effective_scans,
+        'moved_in_info': moved_in_info,
+        'moved_out_info': moved_out_info,
+    }
+
+
+def _carry_after_midnight_import_records(wb, sheet_date_map, scan_records, col_config=None):
+    """
+    ย้ายเวลาสแกนช่วงหลังเที่ยงคืนถึง 04:00 น. (ที่นำเข้าในวันที่ D+1) กลับไปต่อท้ายในวันที่ D
+    หากพนักงานมีเวลาเข้างานภาคกลางวันในวันที่ D (จากไฟล์ที่นำเข้าหรือในสมุดงานเดิม)
+    คืนค่า (adjusted_records, carried_count)
+    """
+    cfg = dict(col_config or get_default_column_config())
+    wb_index = _build_workbook_day_scan_index(wb, sheet_date_map, cfg, detect_per_sheet=True)
+
+    grouped = {}
+    passthrough = []
+    for rec in scan_records:
+        d = rec.get('date')
+        if not d:
+            passthrough.append(dict(rec))
+            continue
+        id_raw = normalize_emp_id(rec.get('ac_no'))
+        id_key = id_raw.lstrip('0') or id_raw
+        name_clean = clean_thai_name(rec.get('name', ''))
+        if not id_key and not name_clean:
+            passthrough.append(dict(rec))
+            continue
+        pkey = ('id', id_key) if id_key else ('name', name_clean)
+        d_map = grouped.setdefault(d, {})
+        if pkey not in d_map:
+            d_map[pkey] = {
+                'ac_no': id_raw,
+                'name': (rec.get('name') or '').strip(),
+                'dept': (rec.get('dept') or '').strip(),
+                'date': d,
+                'raw_items': [],
+                'tokens': [],
+                'modified': False,
+            }
+        else:
+            if id_raw and not d_map[pkey]['ac_no']:
+                d_map[pkey]['ac_no'] = id_raw
+            if rec.get('name') and not d_map[pkey]['name']:
+                d_map[pkey]['name'] = rec['name'].strip()
+            if rec.get('dept') and not d_map[pkey]['dept']:
+                d_map[pkey]['dept'] = rec['dept'].strip()
+        d_map[pkey]['raw_items'].append(rec)
+
+    for d, d_map in grouped.items():
+        for pkey, g in d_map.items():
+            # เรียงตามเวลาจริงในวันปฏิทินก่อน (ไม่เลื่อน +24) เพื่อให้ 01:25 ของ D+1 อยู่หน้า 07:30 ของ D+1 เสมอ
+            def _earliest_raw_dec(item):
+                toks = _extract_scan_tokens(item.get('time'))
+                if not toks:
+                    return 99.0
+                vals = [to_decimal_hours(t) for t in toks if to_decimal_hours(t) is not None]
+                return min(vals) if vals else 99.0
+
+            sorted_items = sorted(g['raw_items'], key=_earliest_raw_dec)
+            all_toks = []
+            for item in sorted_items:
+                all_toks.extend(_extract_scan_tokens(item.get('time')))
+            g['tokens'] = all_toks
+
+    carried_count = 0
+    for next_dt in sorted(grouped.keys()):
+        prev_dt = next_dt - timedelta(days=1)
+        if prev_dt not in sheet_date_map:
+            continue
+        prev_wb = wb_index.get(prev_dt)
+        prev_import = grouped.get(prev_dt, {})
+
+        for pkey, g in list(grouped[next_dt].items()):
+            leading_night, remaining = split_leading_after_midnight_scans(" ".join(g['tokens']))
+            if not leading_night:
+                continue
+
+            # ตรวจสอบข้อมูลวัน D ทั้งจากไฟล์ที่นำเข้าชุดนี้และจากสมุดงานที่มีอยู่เดิม
+            prev_g = prev_import.get(pkey)
+            prev_wb_ent = None
+            if prev_wb:
+                id_k = (g['ac_no'] or '').lstrip('0') or g['ac_no']
+                name_k = clean_thai_name(g['name'])
+                if id_k:
+                    prev_wb_ent = prev_wb['by_eid'].get(id_k) or prev_wb['by_eid'].get(extract_emp_id(id_k))
+                if not prev_wb_ent and name_k:
+                    prev_wb_ent = prev_wb['by_name'].get(name_k)
+
+            prev_toks = list(prev_g['tokens']) if prev_g else (list(prev_wb_ent['tokens']) if prev_wb_ent else [])
+            prev_has_entry = _has_daytime_scan_token(prev_toks) or bool(prev_wb_ent and prev_wb_ent['has_checkin'])
+            prev_already_overnight = _has_after_midnight_scan_token(prev_toks)
+            if not prev_has_entry or prev_already_overnight:
+                continue
+
+            g['tokens'] = list(remaining)
+            g['modified'] = True
+            if prev_g is not None:
+                for tok in leading_night:
+                    if tok not in prev_g['tokens']:
+                        prev_g['tokens'].append(tok)
+                prev_g['modified'] = True
+            else:
+                grouped.setdefault(prev_dt, {})[pkey] = {
+                    'ac_no': g['ac_no'],
+                    'name': g['name'],
+                    'dept': g['dept'],
+                    'date': prev_dt,
+                    'raw_items': [],
+                    'tokens': list(leading_night),
+                    'modified': True,
+                }
+            carried_count += 1
+
+    adjusted = list(passthrough)
+    for d in sorted(grouped.keys()):
+        for g in grouped[d].values():
+            if not g['modified']:
+                adjusted.extend(dict(item) for item in g['raw_items'])
+            else:
+                adjusted.append({
+                    'ac_no': g['ac_no'],
+                    'name': g['name'],
+                    'dept': g['dept'],
+                    'date': g['date'],
+                    'time': " ".join(g['tokens']),
+                })
+    return adjusted, carried_count
+
+
 def calculate_checkout_time(time_val):
     """
     คำนวณเวลาออก (Check-out) ตามระเบียบบริษัท:
-    - เริ่มต้นที่ 16:30 เป็นต้นไป
+    - เริ่มต้นที่ 16:30 เป็นต้นไป (และรองรับเลิกงานหลังเที่ยงคืนถึง 04:00 น. ของอีกวัน)
     - ปัดเศษนาทีลงเป็นช่วงละ 30 นาที (:00 หรือ :30)
       เช่น 16:55 -> 16:30
           17:00 -> 17:00
@@ -828,13 +1273,15 @@ def calculate_checkout_time(time_val):
           17:33 -> 17:30
           18:01 -> 18:00
           18:31 -> 18:30
+          01:25 -> 01:00
+          02:45 -> 02:30
     """
     h, m = None, None
     if isinstance(time_val, (time, datetime)):
         h = time_val.hour
         m = time_val.minute
     elif isinstance(time_val, (int, float)):
-        if 0 <= time_val <= 1.0:
+        if 0 <= time_val < 1.0:
             tot_sec = int(round(time_val * 86400))
             h = (tot_sec // 3600) % 24
             m = (tot_sec % 3600) // 60
@@ -849,77 +1296,74 @@ def calculate_checkout_time(time_val):
             
     if h is None or m is None:
         return time(16, 30)
+
+    rounded_m = 0 if m < 30 else 30
+
+    # รองรับเวลาเลิกงานหลังเที่ยงคืนจนถึง 04:00 น. ของอีกวัน
+    t_dec = h + m / 60.0
+    if is_after_midnight_checkout(t_dec):
+        if h == 4:
+            return time(4, 0)
+        return time(h, rounded_m)
         
-    # เริ่มต้นที่ 16:30 เป็นต้นไป
+    # เวลาปกติเริ่มต้นที่ 16:30 เป็นต้นไป
     if h < 16 or (h == 16 and m < 30):
         return time(16, 30)
         
     # ปัดเศษลงเป็นช่วงละ 30 นาที (:00 หรือ :30)
-    if m < 30:
-        return time(h, 0)
-    else:
-        return time(h, 30)
+    return time(h, rounded_m)
 
 
 def calculate_holiday_checkout_time(latest_dec):
     """
-    คำนวณเวลาออกสำหรับวันหยุด/วันอาทิตย์ (ช่วงบ่าย 12:00 - 16:00 น.):
+    คำนวณเวลาออกสำหรับวันหยุด/วันอาทิตย์ (ช่วงบ่าย 12:00 - 16:00 น.)
+    หรือแปลงชั่วโมงทศนิยม (เช่น 24.5 -> 00:30, 25.417 -> 01:00) เป็น datetime.time
     ปัดเศษนาทีลงช่วงละ 30 นาที (:00 หรือ :30) สอดคล้องกับสูตร FLOOR ของ Excel
-    เช่น 15:25 -> 15:00
-        15:07 -> 15:00
-        15:35 -> 15:30
-        14:50 -> 14:30
     """
     if latest_dec is None:
         return None
-    h = int(latest_dec)
-    m = int(round((latest_dec - h) * 60))
-    rounded_m = 30 if m >= 30 else 0
-    return time(h, rounded_m)
+    total_mins = int(round((latest_dec % 24.0) * 60))
+    h = (total_mins // 60) % 24
+    m = total_mins % 60
+    return time(h, 30 if m >= 30 else 0)
 
 
 def check_fingerprint_scans(val):
     """
     ตรวจสอบข้อมูลการสแกนนิ้วดิบ (ช่อง E / Time ของไฟล์ STAFF TIME)
-    ครอบคลุมช่วงเช้าตั้งแต่ 04:00 - 11:59 (เพื่อรองรับคนมาเช้าตรู่)
-    และออกช่วงบ่าย/เย็น >= 12:00
+    - ช่วงเช้า: หลัง 04:00 - 11:59 น. (has_in)
+    - ช่วงบ่าย/เย็น/ดึกข้ามวัน: ตั้งแต่ 12:00 น. เป็นต้นไป และหลังเที่ยงคืนถึง 04:00 น. (has_out)
     คืนค่าเป็น (has_in, has_out, scans_list, earliest_dec, latest_dec)
+    โดย earliest_dec / latest_dec แปลงช่วง 00:00 - 04:00 เป็น 24.0 - 28.0 เพื่อเรียงลำดับข้ามเที่ยงคืนถูกต้อง
     """
     if val is None or str(val) == 'nan':
         return False, False, [], None, None
-    
+
+    raw_hm_pairs = []
     val_str = str(val).strip()
     matches = re.findall(r'(\d{1,2}):(\d{2})', val_str)
+    if matches:
+        for h_str, m_str in matches:
+            raw_hm_pairs.append((int(h_str), int(m_str)))
+    elif isinstance(val, (datetime, time)):
+        raw_hm_pairs.append((val.hour, val.minute))
+
     scans_list = []
     has_in = False
     has_out = False
     dec_times = []
-    
-    if matches:
-        for m in matches:
-            h = int(m[0])
-            mi = int(m[1])
-            time_str = f"{h:02d}:{mi:02d}"
-            if time_str not in scans_list:
-                scans_list.append(time_str)
-            t_dec = h + mi / 60.0
-            dec_times.append(t_dec)
-            if 4.0 <= t_dec < 12.0:  # ขยายช่วงเช้าเริ่มต้นที่ 04:00 น.
-                has_in = True
-            elif t_dec >= 12.0:
-                has_out = True
-    elif isinstance(val, (datetime, time)):
-        h = val.hour
-        mi = val.minute
+
+    for h, mi in raw_hm_pairs:
         time_str = f"{h:02d}:{mi:02d}"
-        scans_list.append(time_str)
+        if time_str not in scans_list:
+            scans_list.append(time_str)
         t_dec = h + mi / 60.0
-        dec_times.append(t_dec)
-        if 4.0 <= t_dec < 12.0:
+        dec_times.append(normalize_workday_decimal(t_dec))
+        if AFTER_MIDNIGHT_CHECKOUT_CUTOFF < t_dec < 12.0:
             has_in = True
-        elif t_dec >= 12.0:
+        elif t_dec >= 12.0 or is_after_midnight_checkout(t_dec):
             has_out = True
-            
+
     earliest_dec = min(dec_times) if dec_times else None
     latest_dec = max(dec_times) if dec_times else None
 
@@ -956,6 +1400,107 @@ def format_time_val(val):
     if m:
         return f"{int(m.group(1)):02d}:{int(m.group(2)):02d}"
     return s
+
+
+def calculate_net_work_hours(start_dec, end_dec):
+    """
+    คำนวณชั่วโมงทำงานสุทธิ (ชั่วโมง) โดยไม่นับเวลาพักเที่ยง 12:00 - 13:00 น. (สูงสุด 1 ชม.)
+    สอดคล้องกับสูตรคอลัมน์ Total ของไฟล์ STAFF TIME:
+    (End - Start) - MAX(0, MIN(End, 13:00) - MAX(Start, 12:00))
+    """
+    if start_dec is None or end_dec is None or end_dec <= start_dec:
+        return None
+    gross_hours = end_dec - start_dec
+    lunch_overlap = max(0.0, min(end_dec, 13.0) - max(start_dec, 12.0))
+    return max(0.0, gross_hours - lunch_overlap)
+
+
+def _resolve_time_component(adj_val, has_adj, actual_val, has_actual, raw_dec, scans_list, pick_earliest=True):
+    """คืนค่า (dec_hours, hhmm_str) โดยยึด Check-in/Out -> Time-In/Out -> สแกนดิบ (รองรับช่วงหลังเที่ยงคืนถึง 04:00 น.)"""
+    is_checkout = not pick_earliest
+    if has_adj:
+        d = to_decimal_hours(adj_val)
+        return (normalize_workday_decimal(d) if is_checkout else d), format_time_val(adj_val)
+    if has_actual:
+        d = to_decimal_hours(actual_val)
+        return (normalize_workday_decimal(d) if is_checkout else d), format_time_val(actual_val)
+    if raw_dec is not None:
+        raw_pairs = []
+        for s in (scans_list or []):
+            sd = to_decimal_hours(s)
+            if sd is not None:
+                sort_sd = normalize_workday_decimal(sd)
+                raw_pairs.append((sort_sd, s))
+        if raw_pairs:
+            chosen = min(raw_pairs, key=lambda x: x[0]) if pick_earliest else max(raw_pairs, key=lambda x: x[0])
+            return raw_dec, chosen[1]
+        h = int(raw_dec)
+        mi = int(round((raw_dec - h) * 60))
+        if mi >= 60:
+            h += 1
+            mi = 0
+        return raw_dec, f"{h % 24:02d}:{mi:02d}"
+    return None, ""
+
+
+def is_partial_leave_afternoon(hrs, e_min, e_max, start_time_raw=""):
+    """
+    จำแนกว่าการลาไม่เต็มวัน (Partial Leave) เป็นการลาช่วงบ่าย (True) หรือลาช่วงเช้า (False)
+    อิงจากเวลาสแกนดิบจริงและจำนวนชั่วโมงที่ลา:
+    - มีสแกนอย่างน้อย 2 ช่วงเวลา (e_max - e_min >= 0.5 ชม.):
+        * เริ่มเข้างานตั้งแต่ 11:30 น. ขึ้นไป -> ลาช่วงเช้า (False)
+        * สแกนออกตั้งแต่ 16:00 น. (รวมหลังเที่ยงคืนถึง 04:00 น.) -> ลาช่วงเช้า (False)
+        * เข้างานช่วงเช้า (< 11:30 น.) และสแกนออกก่อน 16:00 น. -> ลาช่วงบ่าย (True)
+    - มีสแกนเพียงเวลาเดียว หรือเวลาซ้ำกัน (เช่น '09:29 09:29' หรือ '07:20'):
+        * เข้า >= 12:00 น. -> ลาช่วงเช้า (False)
+        * เทียบเวลาสแกนกับ 'เวลาเริ่มงานหลังลาเช้า' (07:30 + hrs [+1 ชม. หากข้าม 12:00-13:00]) กับ 'เวลาเข้าปกติ 07:30'
+    """
+    if e_min is None or e_max is None:
+        m_t = re.search(r'(\d{1,2}):(\d{2})', str(start_time_raw or ''))
+        return (int(m_t.group(1)) >= 12) if m_t else True
+
+    if (e_max - e_min) >= 0.5:
+        if e_min >= 11.5:
+            return False
+        if e_max >= 16.0:
+            return False
+        return True
+
+    if e_min >= 12.0:
+        return False
+
+    if hrs is not None and hrs > 0:
+        expected_late_in = 7.5 + hrs
+        if expected_late_in > 12.0:
+            expected_late_in += 1.0
+        if abs(e_min - expected_late_in) <= abs(e_min - 7.5):
+            return False
+
+    return e_min < 12.0
+
+
+def evaluate_half_day_leave_requirement(t_in_dec, t_out_dec, checkout_explicit_missing=False):
+    """
+    ตรวจจับเฉพาะพนักงานที่มาทำงานไม่ครบ 8 ชม. (ไม่นับพัก 1 ชม.) และเข้าข่ายต้องมีใบลาครึ่งวัน:
+    - ต้องลาครึ่งวันเช้า: เข้างานตั้งแต่ 12:00 น. ขึ้นไป (ขาดช่วงเช้า) และทำงานสุทธิ < 8.0 ชม.
+    - ต้องลาครึ่งวันบ่าย: เข้าช่วงเช้า (< 12:00 น.) และออก <= 14:00 น.
+      (หรือออก < 16:00 น. โดยช่อง Check-Out ระบุว่า 'ไม่ได้แสกน') และทำงานสุทธิ < 8.0 ชม.
+    ไม่ติดตามกรณีเข้าสายช่วงเช้า (< 12:00 น.) ที่อยู่ทำงานจนถึงเวลาเลิกงานปกติ (>= 16:00 น.)
+    คืนค่า dict {'half_type': 'morning'|'afternoon', 'net_hours': float} หรือ None
+    """
+    net_hours = calculate_net_work_hours(t_in_dec, t_out_dec)
+    if net_hours is None or net_hours >= (8.0 - 1e-6):
+        return None
+
+    clean_hours = round(net_hours, 1) if abs(net_hours - round(net_hours, 1)) < 1e-4 else round(net_hours, 2)
+
+    if t_in_dec >= 12.0:
+        return {'half_type': 'morning', 'net_hours': clean_hours}
+
+    if t_out_dec <= 14.0 or (t_out_dec < 16.0 and checkout_explicit_missing):
+        return {'half_type': 'afternoon', 'net_hours': clean_hours}
+
+    return None
 
 
 def clean_thai_name(name):
@@ -1179,20 +1724,78 @@ def resolve_workbook_columns(wb_or_path, col_config=None):
     return cfg
 
 
+def _find_existing_col_formula_pattern(ws, col_letter, start_row=2, max_rows=30):
+    """ค้นหาสูตรจริงที่มีอยู่ในคอลัมน์เป้าหมาย เพื่อใช้คืนค่าสูตรอย่างปลอดภัย (คืนค่า None หากไม่มีสูตรในคอลัมน์นั้น)"""
+    if ws is None or not col_letter:
+        return None
+    for r in range(start_row, min(ws.max_row + 1, start_row + max_rows)):
+        val = str(ws[f"{col_letter}{r}"].value or '').strip()
+        if val.startswith('='):
+            return re.sub(rf'(?<=[A-Za-z$]){r}\b', '{row}', val)
+    return None
+
+
 def get_formula_pattern_for_col(ws, col_letter, start_row=2, max_rows=30):
     """
     ตรวจจับสูตรคำนวณมาตรฐานในคอลัมน์เป้าหมาย เพื่อใช้คืนค่าสูตรอย่างถูกต้อง (ไม่ทำให้เกิด Circular Reference)
     เช่น ฟอร์มเดิม =+P{row}-1 หรือ ฟอร์มใหม่ =IF(O{row}=0, 0, O{row}-1)
     """
-    if ws is not None:
-        for r in range(start_row, min(ws.max_row + 1, start_row + max_rows)):
-            val = str(ws[f"{col_letter}{r}"].value or '').strip()
-            if val.startswith('='):
-                pattern = re.sub(rf'(?<=[A-Za-z$]){r}\b', '{row}', val)
-                return pattern
+    found = _find_existing_col_formula_pattern(ws, col_letter, start_row, max_rows)
+    if found:
+        return found
     if str(col_letter).upper() == 'P':
         return '=IF(O{row}=0, 0, O{row}-1)'
     return '=+P{row}-1'
+
+
+def _is_cell_matching_time(cell_val, target_time_obj):
+    """ตรวจว่าค่าในเซลล์ตรงกับเวลา datetime.time เป้าหมายพอดี (หลีกเลี่ยงการปนระหว่างเลข 0 กับ 00:00)"""
+    if isinstance(cell_val, (time, datetime)):
+        return cell_val.hour == target_time_obj.hour and cell_val.minute == target_time_obj.minute
+    if isinstance(cell_val, str):
+        m = re.match(r'^(\d{1,2}):(\d{2})(?::\d{2})?$', cell_val.strip())
+        if m:
+            return int(m.group(1)) == target_time_obj.hour and int(m.group(2)) == target_time_obj.minute
+    return False
+
+
+def _adapt_overnight_row_formulas(ws, row, checkin_col, checkout_col):
+    """
+    ปรับสูตรคำนวณชั่วโมงทำงานในแถวที่เลิกงานหลังเที่ยงคืน (Check-Out 00:00 - 04:00 น.)
+    เพื่อป้องกันค่าเวลาติดลบ / #NUM! ใน Excel และหักพักเที่ยง 12:00-13:00 น. อย่างถูกต้อง:
+    - ช่องผลต่างเวลา (checkout_col + 2): แปลง L2-K2 เป็น MOD(L2-K2,1)
+    - ช่องชั่วโมงสุทธิ (checkout_col + 4): หากใช้ MIN(L2, TIME(13,0,0)) ให้แปลงเป็น MIN(L2+IF(L2<K2,1,0), TIME(13,0,0))
+    """
+    updates = {}
+    if ws is None:
+        return updates
+    try:
+        co_idx = openpyxl.utils.column_index_from_string(checkout_col)
+    except Exception:
+        return updates
+
+    ci_ref = f"{checkin_col}{row}"
+    co_ref = f"{checkout_col}{row}"
+
+    diff_coord = f"{get_column_letter(co_idx + 2)}{row}"
+    diff_val = str(ws[diff_coord].value or '').strip()
+    if diff_val.startswith('=') and 'MOD(' not in diff_val.upper():
+        pat_sub = re.compile(rf'(?<![A-Za-z0-9_]){re.escape(co_ref)}\s*-\s*{re.escape(ci_ref)}(?![A-Za-z0-9_])', re.IGNORECASE)
+        if pat_sub.search(diff_val):
+            new_diff = pat_sub.sub(f"MOD({co_ref}-{ci_ref},1)", diff_val)
+            if new_diff != diff_val:
+                updates[diff_coord] = new_diff
+
+    tot_coord = f"{get_column_letter(co_idx + 4)}{row}"
+    tot_val = str(ws[tot_coord].value or '').strip()
+    if tot_val.startswith('=') and f'+IF({co_ref}<{ci_ref}' not in tot_val.upper().replace(' ', ''):
+        pat_min = re.compile(rf'MIN\(\s*{re.escape(co_ref)}\s*,', re.IGNORECASE)
+        if pat_min.search(tot_val):
+            new_tot = pat_min.sub(f"MIN({co_ref}+IF({co_ref}<{ci_ref},1,0),", tot_val)
+            if new_tot != tot_val:
+                updates[tot_coord] = new_tot
+
+    return updates
 
 
 def map_workbook_sheets(wb):
@@ -1738,11 +2341,11 @@ def parse_attendance_records(df_att, target_dates, log_callback):
         target_col = None
         target_time_obj = None
         
-        # กฎเวลา: เช้าเริ่มตั้งแต่ 04:00 - 11:30 น. (เพื่อรองรับคนมาเช้าตรู่)
-        if 4.0 <= t_dec <= 11.5:
+        # กฎเวลา: เช้าเริ่มหลัง 04:00 - 11:30 น., ส่วน > 11:30 น. และหลังเที่ยงคืน 00:00 - 04:00 น. ถือเป็นเวลาเลิกงาน (M)
+        if AFTER_MIDNIGHT_CHECKOUT_CUTOFF < t_dec <= 11.5:
             target_col = 'L'
             target_time_obj = time(7, 30)
-        elif t_dec > 11.5:  # เย็น เริ่ม 16:30 ปัดเศษลงช่วงละ 30 นาที
+        elif t_dec > 11.5 or is_after_midnight_checkout(t_dec):  # เย็น/ดึก (หลังเที่ยงคืนถึง 04:00) ปัดเศษลงช่วงละ 30 นาที
             target_col = 'M'
             target_time_obj = calculate_checkout_time(time_raw)
             
@@ -1821,6 +2424,19 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
         if not rec.get('is_partial', False):
             full_day_leaves[(rec['emp_id'], rec['date'])] = rec
 
+    att_slip_keys = {(r['emp_id'], r['date'], r['target_col']) for r in attendance_records}
+
+    overnight_ctx = _collect_cross_day_overnight_transfers(wb, sheet_date_map, col_config=cfg)
+    effective_scans = overnight_ctx['effective_scans']
+    moved_in_info = overnight_ctx['moved_in_info']
+    moved_out_info = overnight_ctx['moved_out_info']
+
+    def get_effective_scan(s_name, r_idx, ws_obj):
+        k = (s_name, r_idx)
+        if k in effective_scans:
+            return effective_scans[k]
+        return ws_obj[f"{scan_col}{r_idx}"].value
+
     evaluated_items = []
     counts = {
         'total': len(leave_records) + len(attendance_records),
@@ -1863,7 +2479,7 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             continue
 
 
-        scan_val = ws[f"{scan_col}{row}"].value
+        scan_val = get_effective_scan(sheet_name, row, ws)
         h_in, h_out, scans_list, e_min, e_max = check_fingerprint_scans(scan_val)
         scans_str = ", ".join(scans_list) if scans_list else "-"
 
@@ -2035,33 +2651,47 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
 
         # 3. จัดการเวลาเข้า-ออก กรณีลาไม่เต็มวัน (Partial Leave เช่น ครึ่งวัน/รายชั่วโมง)
         if is_partial and hrs is not None:
-            # แยกแยะว่าเป็นการลาครึ่งวันบ่าย หรือ ลาครึ่งวันเช้า
-            # - ลาครึ่งวันบ่าย: เช้ามาทำงาน แต่ช่วงบ่ายลา (สแกนครั้งสุดท้ายก่อน 13:00)
-            # - ลาครึ่งวันเช้า: เช้าลา แต่ช่วงบ่ายมาทำงาน (มีสแกนหลัง 13:00)
-            is_afternoon_leave = False
-            if e_max is not None:
-                is_afternoon_leave = (e_max < 13.0)
-            else:
-                start_raw_str = str(rec.get('start_time_raw', ''))
-                m_t = re.search(r'(\d{1,2}):(\d{2})', start_raw_str)
-                is_afternoon_leave = (int(m_t.group(1)) >= 12) if m_t else True
+            # แยกแยะว่าเป็นการลาช่วงบ่าย (ปรับเวลาออก 16:30) หรือ ลาช่วงเช้า (ปรับเวลาเข้า 07:30)
+            is_afternoon_leave = is_partial_leave_afternoon(
+                hrs, e_min, e_max, start_time_raw=rec.get('start_time_raw', '')
+            )
 
             if is_afternoon_leave:
                 # ถ้าลาครึ่งวันบ่าย: ไม่ใส่สถานะช่อง Q และไม่แตะต้องช่อง L (ปล่อยตามเวลาสแกนเช้าจริง/สูตรเดิม) แต่จะปรับช่อง M ให้เลิก 16:30
                 cell_m_cur = ws[f"{checkout_col}{row}"].value
-                is_m_1630 = (isinstance(cell_m_cur, time) and cell_m_cur.hour == 16 and cell_m_cur.minute == 30) or (isinstance(cell_m_cur, str) and re.match(r'^16:30', cell_m_cur.strip()))
-                if not is_m_1630:
+                if not _is_cell_matching_time(cell_m_cur, time(16, 30)):
                     cell_updates[f"{checkout_col}{row}"] = time(16, 30)
                     mod_actions.append(f"ปรับเวลาออก (ลาบ่าย) {checkout_col}{row} ➔ 16:30")
                     target_cells_list.append(f"{checkout_col}{row}")
+                # หากช่องเข้างานเคยถูกฝังเวลาผิดโดยไม่มีสแกนเข้าและไม่มีใบแจ้งฯ ให้คืนค่าสูตร
+                cell_l_cur = ws[f"{checkin_col}{row}"].value
+                if (not h_in and 'มีใบแจ้งฯ' not in cell_g_val
+                        and (rec['emp_id'], rec['date'], 'L') not in att_slip_keys
+                        and not str(cell_l_cur or '').strip().startswith('=')
+                        and is_valid_time(cell_l_cur)):
+                    pat_in = _find_existing_col_formula_pattern(ws, checkin_col, start_row)
+                    if pat_in:
+                        cell_updates[f"{checkin_col}{row}"] = pat_in.format(row=row)
+                        mod_actions.append(f"คืนค่าสูตรเวลาเข้า {checkin_col}{row} (เดิม {format_time_val(cell_l_cur)})")
+                        target_cells_list.append(f"{checkin_col}{row}")
             else:
                 # ถ้าลาเช้า บ่ายมาทำ: แก้เวลาเข้า เป็น 7:30 ไม่แตะต้องขาออก (ให้ใช้เวลาตามจริงในชีท) และไม่ลงสถานะช่อง Q
                 cell_l_cur = ws[f"{checkin_col}{row}"].value
-                is_l_set = (isinstance(cell_l_cur, time) and cell_l_cur.hour == 7 and cell_l_cur.minute == 30) or (isinstance(cell_l_cur, str) and re.match(r'^0?7:30', cell_l_cur.strip()))
-                if not is_l_set:
+                if not _is_cell_matching_time(cell_l_cur, time(7, 30)):
                     cell_updates[f"{checkin_col}{row}"] = time(7, 30)
                     mod_actions.append(f"ปรับเวลาเข้า (ลาเช้า) {checkin_col}{row} ➔ 7:30")
                     target_cells_list.append(f"{checkin_col}{row}")
+                # หากช่องเลิกงานเคยถูกฝังเป็น 16:30 ผิดพลาด (เช่น เคส 5403 ที่มีสแกนเช้าเวลาเดียว) โดยไม่มีสแกนออกและไม่มีใบแจ้งฯ ให้คืนค่าสูตร
+                cell_m_cur = ws[f"{checkout_col}{row}"].value
+                if (not h_out and 'มีใบแจ้งฯ' not in cell_g_val
+                        and (rec['emp_id'], rec['date'], 'M') not in att_slip_keys
+                        and not str(cell_m_cur or '').strip().startswith('=')
+                        and is_valid_time(cell_m_cur)):
+                    pat_out = _find_existing_col_formula_pattern(ws, checkout_col, start_row)
+                    if pat_out:
+                        cell_updates[f"{checkout_col}{row}"] = pat_out.format(row=row)
+                        mod_actions.append(f"คืนค่าสูตรเวลาออก {checkout_col}{row} (เดิมตั้งผิดเป็น {format_time_val(cell_m_cur)})")
+                        target_cells_list.append(f"{checkout_col}{row}")
 
         # หากมีข้อมูลเป้าหมายครบถ้วนอยู่แล้วทุกช่อง ให้ถือว่าข้าม
         if not cell_updates:
@@ -2133,12 +2763,18 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
         target_time_obj = rec['target_time']
         actual_target_col = checkin_col if target_col == 'L' else checkout_col
 
-        scan_val = ws[f"{scan_col}{row}"].value
+        scan_val = get_effective_scan(sheet_name, row, ws)
         h_in, h_out, scans_list, e_min, e_max = check_fingerprint_scans(scan_val)
         scans_str = ", ".join(scans_list) if scans_list else "-"
 
-        has_morning_scan = any(4.0 <= to_decimal_hours(s) < 12.0 for s in scans_list) if scans_list else (e_min is not None and 4.0 <= e_min < 12.0)
-        has_evening_scan = any(to_decimal_hours(s) >= 16.5 for s in scans_list) if scans_list else (e_max is not None and e_max >= 16.5)
+        has_morning_scan = any(
+            (td is not None and AFTER_MIDNIGHT_CHECKOUT_CUTOFF < td < 12.0)
+            for td in (to_decimal_hours(s) for s in scans_list)
+        ) if scans_list else (e_min is not None and AFTER_MIDNIGHT_CHECKOUT_CUTOFF < e_min < 12.0)
+        has_evening_scan = any(
+            (td is not None and (td >= 16.5 or is_after_midnight_checkout(td)))
+            for td in (to_decimal_hours(s) for s in scans_list)
+        ) if scans_list else (e_max is not None and e_max >= 16.5)
 
         # 1. ข้ามกรณีมีสแกนครบทั้งเช้า (< 12:00) และเย็น (>= 16:30) จริงแล้ว
         if has_morning_scan and has_evening_scan:
@@ -2183,10 +2819,13 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             continue
 
         time_cell_val = ws[f"{actual_target_col}{row}"].value
-        curr_dec = to_decimal_hours(time_cell_val)
         targ_dec = target_time_obj.hour + target_time_obj.minute / 60.0
+        is_exact_time = _is_cell_matching_time(time_cell_val, target_time_obj)
+        formula_fixes = _adapt_overnight_row_formulas(ws, row, checkin_col, checkout_col) if (
+            target_col == 'M' and is_after_midnight_checkout(targ_dec)
+        ) else {}
 
-        if curr_dec is not None and abs(curr_dec - targ_dec) < 0.01:
+        if is_exact_time and not formula_fixes:
             counts['skip_dup'] += 1
             counts['attend_skips'] += 1
             evaluated_items.append({
@@ -2200,8 +2839,14 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             continue
 
         time_label = f"{target_time_obj.hour}:{target_time_obj.minute:02d}"
-        mod_actions = [f"บันทึกเวลาช่อง {actual_target_col}{row} ➔ {time_label} (แจ้งเดิม: {rec['orig_time']})"]
-        cell_updates = {f"{actual_target_col}{row}": target_time_obj}
+        mod_actions = []
+        cell_updates = {}
+        if not is_exact_time:
+            mod_actions.append(f"บันทึกเวลาช่อง {actual_target_col}{row} ➔ {time_label} (แจ้งเดิม: {rec['orig_time']})")
+            cell_updates[f"{actual_target_col}{row}"] = target_time_obj
+        if formula_fixes:
+            cell_updates.update(formula_fixes)
+            mod_actions.append("ปรับสูตรคำนวณชั่วโมงข้ามเที่ยงคืน")
 
         cell_g_val = str(ws[f"{leave_type_col}{row}"].value or '').strip()
         if "มีใบแจ้งฯ" not in cell_g_val:
@@ -2224,7 +2869,7 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
 
     # 3. ตรวจสอบและแก้ไขเวลาออกในวันหยุด/วันอาทิตย์ (Holiday / Sunday Work Checkout Fix)
     # สำหรับคนที่มาทำงานวันหยุด แล้วสแกนออกช่วง 12:00 - 16:00 น. ซึ่งสูตร Excel เดิมจะเด้งเป็น "ไม่ได้แสกน"
-    assigned_checkouts = {coord for it in evaluated_items for coord in it.get('cell_updates', {}).keys()}
+    assigned_checkouts = {(it['sheet'], coord) for it in evaluated_items for coord in it.get('cell_updates', {}).keys()}
     counts['holiday_updates'] = 0
 
     for dt, sheet_name in sheet_date_map.items():
@@ -2239,12 +2884,12 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
 
         for eid, (row, raw_name) in emp_map.items():
             checkout_coord = f"{checkout_col}{row}"
-            if checkout_coord in assigned_checkouts:
+            if (sheet_name, checkout_coord) in assigned_checkouts:
                 continue
             if (eid, dt) in full_day_leaves:
                 continue
 
-            scan_val = ws[f"{scan_col}{row}"].value
+            scan_val = get_effective_scan(sheet_name, row, ws)
             has_in, has_out, scans_list, earliest_dec, latest_dec = check_fingerprint_scans(scan_val)
 
             # ต้องมีสแกนออกช่วงบ่ายระหว่าง 12:00 ถึงก่อน 16:00 น.
@@ -2266,7 +2911,7 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
                 action_str = f"บันทึกเวลาออกวันหยุดช่อง {checkout_coord} ➔ {time_label} (สแกน {scans_str}) แก้ปัญหา 'ไม่ได้แสกน'"
 
                 cell_updates = {checkout_coord: target_checkout}
-                assigned_checkouts.add(checkout_coord)
+                assigned_checkouts.add((sheet_name, checkout_coord))
 
                 counts['update'] += 1
                 counts['holiday_updates'] += 1
@@ -2286,6 +2931,127 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
                     }
                 })
 
+    # 4. ตรวจสอบและฝังเวลาเลิกงานดึกหลังเที่ยงคืนถึง 04:00 น. (Overnight / Cross-Day Checkout Fix)
+    # - หากเวลา 00:00 - 04:00 น. ไปอยู่ในตารางของวันถัดไป (D+1) ให้ดึงกลับมาต่อท้ายวันเดิม (D) และล้างออกจาก D+1
+    # - พร้อมฝังเวลาออกปัดเศษ 30 นาที (เช่น 01:00) ลงช่อง Check-Out และปรับสูตรคำนวณชั่วโมงข้ามคืน
+    counts['overnight_updates'] = 0
+
+    for dt, sheet_name in sorted(sheet_date_map.items()):
+        ws = wb[sheet_name]
+        emp_map = sheet_emp_id_map.get(sheet_name, {})
+
+        for eid, (row, raw_name) in emp_map.items():
+            key = (sheet_name, row)
+            scan_coord = f"{scan_col}{row}"
+            checkout_coord = f"{checkout_col}{row}"
+
+            orig_scan_val = ws[scan_coord].value
+            orig_toks_str = " ".join(_extract_scan_tokens(orig_scan_val))
+            effective_scan_val = get_effective_scan(sheet_name, row, ws)
+            scan_changed = (key in effective_scans) and ((effective_scans[key] or "") != orig_toks_str)
+
+            has_in, has_out, scans_list, earliest_dec, latest_dec = check_fingerprint_scans(effective_scan_val)
+            is_overnight_checkout = (
+                has_out and latest_dec is not None
+                and 24.0 <= latest_dec <= (24.0 + AFTER_MIDNIGHT_CHECKOUT_CUTOFF)
+            )
+            scans_str = ", ".join(scans_list) if scans_list else "-"
+
+            if is_overnight_checkout:
+                cell_updates = {}
+                mod_parts = []
+                detail_parts = []
+
+                if scan_changed:
+                    new_scan_str = effective_scans[key]
+                    cell_updates[scan_coord] = new_scan_str
+                    if key in moved_in_info:
+                        m_in = moved_in_info[key]
+                        moved_str = ", ".join(m_in['moved_tokens'])
+                        mod_parts.append(
+                            f"ดึงสแกนหลังเที่ยงคืน ({moved_str}) จากชีท {m_in['from_sheet']} มาลง {scan_coord} ➔ '{new_scan_str}'"
+                        )
+                        detail_parts.append(f"ย้าย {moved_str} จาก {m_in['from_sheet']}")
+                    if key in moved_out_info:
+                        m_out = moved_out_info[key]
+                        moved_out_str = ", ".join(m_out['moved_tokens'])
+                        mod_parts.append(f"ย้ายสแกนต้นวัน ({moved_out_str}) ไปชีท {m_out['to_sheet']}")
+
+                if ((sheet_name, checkout_coord) not in assigned_checkouts) and ((eid, dt) not in full_day_leaves):
+                    target_checkout = calculate_holiday_checkout_time(latest_dec)
+                    if target_checkout:
+                        curr_val = ws[checkout_coord].value
+                        formula_fixes = _adapt_overnight_row_formulas(ws, row, checkin_col, checkout_col)
+                        time_label = f"{target_checkout.hour:02d}:{target_checkout.minute:02d}"
+
+                        if not _is_cell_matching_time(curr_val, target_checkout):
+                            cell_updates[checkout_coord] = target_checkout
+                            mod_parts.append(
+                                f"บันทึกเวลาเลิกงานหลังเที่ยงคืนช่อง {checkout_coord} ➔ {time_label} (สแกน {scans_str})"
+                            )
+                        if formula_fixes:
+                            cell_updates.update(formula_fixes)
+                            mod_parts.append("ปรับสูตรคำนวณชั่วโมงข้ามเที่ยงคืน")
+                        detail_parts.append(f"ฝังเวลาออก {time_label}")
+                        if cell_updates:
+                            assigned_checkouts.add((sheet_name, checkout_coord))
+
+                if not cell_updates:
+                    continue
+
+                action_str = " | ".join(mod_parts)
+                detail_str = f"สแกนเลิกงานหลังเที่ยงคืน {scans_str} ➔ " + (
+                    " & ".join(detail_parts) if detail_parts else f"อัปเดต {scan_coord}"
+                )
+                counts['update'] += 1
+                counts['overnight_updates'] += 1
+
+                evaluated_items.append({
+                    'sheet': sheet_name, 'date': dt, 'emp_id': eid,
+                    'input_name': raw_name, 'sheet_name': raw_name, 'type': 'เลิกดึก/ข้ามวัน',
+                    'status': '✅ จะอัปเดต', 'status_type': 'update',
+                    'scans': scans_str, 'target_cells': ", ".join(cell_updates.keys()),
+                    'action': action_str, 'detail': detail_str,
+                    'row': row, 'cell_updates': cell_updates,
+                    'audit_entry': {
+                        "sheet": sheet_name, "emp_id": eid, "input_name": raw_name,
+                        "sheet_name": raw_name, "type": "เลิกดึก/ข้ามวัน",
+                        "status": "✅ อัปเดตเวลาออกหลังเที่ยงคืน", "scans": scans_str,
+                        "detail": action_str
+                    }
+                })
+            elif scan_changed and key in moved_out_info:
+                new_scan_str = effective_scans[key]
+                m_out = moved_out_info[key]
+                moved_str = ", ".join(m_out['moved_tokens'])
+                if new_scan_str:
+                    action_str = (
+                        f"ย้ายสแกนหลังเที่ยงคืน ({moved_str}) ไปชีท {m_out['to_sheet']} ➔ คงเหลือ {scan_coord} เป็น '{new_scan_str}'"
+                    )
+                    detail_str = f"ย้าย {moved_str} กลับ {m_out['to_sheet']} ➔ คงเหลือ {new_scan_str}"
+                else:
+                    action_str = (
+                        f"ย้ายสแกนหลังเที่ยงคืน ({moved_str}) ไปชีท {m_out['to_sheet']} ➔ ล้างช่อง {scan_coord}"
+                    )
+                    detail_str = f"ย้าย {moved_str} กลับ {m_out['to_sheet']} (ไม่มีสแกนอื่นในวัน {sheet_name})"
+
+                counts['update'] += 1
+                counts['overnight_updates'] += 1
+                evaluated_items.append({
+                    'sheet': sheet_name, 'date': dt, 'emp_id': eid,
+                    'input_name': raw_name, 'sheet_name': raw_name, 'type': 'เลิกดึก/ข้ามวัน',
+                    'status': '✅ จะอัปเดต', 'status_type': 'update',
+                    'scans': scans_str, 'target_cells': scan_coord,
+                    'action': action_str, 'detail': detail_str,
+                    'row': row, 'cell_updates': {scan_coord: new_scan_str},
+                    'audit_entry': {
+                        "sheet": sheet_name, "emp_id": eid, "input_name": raw_name,
+                        "sheet_name": raw_name, "type": "เลิกดึก/ข้ามวัน",
+                        "status": "✅ ย้ายเวลาหลังเที่ยงคืนข้ามวัน", "scans": scans_str,
+                        "detail": action_str
+                    }
+                })
+
     target_dates = set(sheet_date_map.keys())
     d_min = min(target_dates) if target_dates else date.today()
     d_max = max(target_dates) if target_dates else date.today()
@@ -2299,6 +3065,7 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
         'attend_updates': counts['attend_updates'],
         'attend_skips': counts['attend_skips'],
         'holiday_updates': counts.get('holiday_updates', 0),
+        'overnight_updates': counts.get('overnight_updates', 0),
         'skip_scan_count': counts['skip_scan'],
         'skip_dup_count': counts['skip_dup'],
         'conflict_count': counts['conflict'],
@@ -2748,6 +3515,8 @@ def process_all_files(main_filepath, approval_filepath=None, attendance_filepath
     log_callback(f"  • ใบแจ้งการมาทำงาน: อัปเดต {summary['attend_updates']} จุด, ข้าม {summary['attend_skips']} จุด")
     if summary.get('holiday_updates', 0) > 0:
         log_callback(f"  • เวลาออกวันหยุด/วันอาทิตย์ (แก้ปัญหา 'ไม่ได้แสกน'): อัปเดต {summary['holiday_updates']} จุด")
+    if summary.get('overnight_updates', 0) > 0:
+        log_callback(f"  • เวลาเลิกงานหลังเที่ยงคืนถึง 04:00 น.: อัปเดต {summary['overnight_updates']} จุด")
     log_callback(f"บันทึกไฟล์ที่: {output_filepath}")
     if report_filepath:
         log_callback(f"ไฟล์รายงานตรวจสอบ: {report_filepath}")
@@ -3006,40 +3775,322 @@ def _copy_fingerprint_formula_row(ws, src_row=2, dst_row=3):
 
 
 
+_XML_ILLEGAL_CHARS_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+
+def _sanitize_excel_text(val):
+    """ล้างอักขระควบคุมต้องห้ามใน XML 1.0 (เช่น NUL/BEL/VT) เพื่อป้องกันไฟล์ Excel เสียเมื่อเปิดใช้งาน"""
+    if val is None:
+        return ""
+    return _XML_ILLEGAL_CHARS_RE.sub('', str(val))
+
+
+def _normalize_ooxml_target(base_dir, target):
+    """แปลงพาธ Target ในไฟล์ .rels (ทั้ง '../drawings/drawing1.xml' และ '/xl/drawings/drawing1.xml') ให้เป็นรูปแบบมาตรฐานเดียวกัน"""
+    t = str(target or '').strip()
+    if not t:
+        return ''
+    if re.match(r'^[a-z]+://', t, re.I):
+        return t
+    if t.startswith('/'):
+        return t.lstrip('/')
+    parts = (base_dir.strip('/') + '/' + t).split('/')
+    resolved = []
+    for p in parts:
+        if not p or p == '.':
+            continue
+        if p == '..':
+            if resolved:
+                resolved.pop()
+        else:
+            resolved.append(p)
+    return '/'.join(resolved)
+
+
+def create_timestamped_backup(filepath, backup_folder_name="Backup_STAFF_TIME"):
+    """
+    สร้างไฟล์สำรองแบบมีวัน-เวลา (ไม่เขียนทับไฟล์สำรองเดิม) ในโฟลเดอร์ Backup_STAFF_TIME ข้างไฟล์หลัก
+    คืนค่า path ของไฟล์สำรอง หรือ '' หากไม่สามารถสร้างได้
+    """
+    if not filepath or not os.path.exists(filepath):
+        return ""
+    try:
+        src_dir = os.path.dirname(os.path.abspath(filepath))
+        base = os.path.basename(filepath)
+        stem, ext = os.path.splitext(base)
+        backup_dir = os.path.join(src_dir, backup_folder_name)
+        os.makedirs(backup_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = os.path.join(backup_dir, f"{stem}_backup_{ts}{ext}")
+        counter = 1
+        while os.path.exists(backup_path):
+            backup_path = os.path.join(backup_dir, f"{stem}_backup_{ts}_{counter}{ext}")
+            counter += 1
+        shutil.copy2(filepath, backup_path)
+        return backup_path
+    except Exception:
+        return ""
+
+
+def verify_excel_package_integrity(filepath):
+    """
+    ตรวจสอบความสมบูรณ์ของแพ็กเกจ OOXML (.xlsx/.xlsm) ก่อนนำไปแทนที่ไฟล์จริง:
+    - ตรวจ CRC ของ ZIP ทั้งหมด (testzip)
+    - ตรวจ XML syntax ของ [Content_Types].xml, workbook.xml, sheet*.xml, drawing*.xml และไฟล์ .rels ทั้งหมด
+    - ตรวจความสอดคล้องของ r:id ระหว่าง sheet*.xml กับ sheet*.xml.rels และตรวจว่าไม่มี drawing target ซ้ำซ้อน
+    คืนค่า (is_ok, message)
+    """
+    if not filepath or not os.path.exists(filepath):
+        return False, "ไม่พบไฟล์สำหรับตรวจสอบ"
+    import xml.etree.ElementTree as ET
+    try:
+        with zipfile.ZipFile(filepath, 'r') as zf:
+            bad = zf.testzip()
+            if bad:
+                return False, f"ไฟล์ ZIP เสียหายที่ส่วน {bad}"
+            names = set(zf.namelist())
+            for req in ('[Content_Types].xml', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels'):
+                if req not in names:
+                    return False, f"โครงสร้างไฟล์ Excel ไม่ครบ (ขาด {req})"
+
+            for n in names:
+                nl = n.lower()
+                if nl.endswith('.xml') or nl.endswith('.rels'):
+                    try:
+                        ET.fromstring(zf.read(n))
+                    except Exception as xe:
+                        return False, f"XML ไม่ถูกต้องใน {n}: {xe}"
+
+            for n in names:
+                if n.startswith('xl/worksheets/sheet') and n.endswith('.xml'):
+                    sxml = zf.read(n).decode('utf-8', 'ignore')
+                    rids_in_sheet = set(re.findall(r'r:id="([^"]+)"', sxml))
+                    rels_p = f"xl/worksheets/_rels/{os.path.basename(n)}.rels"
+                    rids_in_rels = {}
+                    seen_drw_targets = set()
+                    if rels_p in names:
+                        rroot = ET.fromstring(zf.read(rels_p))
+                        for rel in rroot:
+                            rid = rel.attrib.get('Id', '')
+                            rtype = rel.attrib.get('Type', '')
+                            tgt = rel.attrib.get('Target', '')
+                            norm_t = _normalize_ooxml_target('xl/worksheets', tgt)
+                            rids_in_rels[rid] = (rtype, norm_t)
+                            if rtype.endswith('/drawing') or rtype.endswith('/vmlDrawing'):
+                                if (rtype, norm_t) in seen_drw_targets:
+                                    return False, f"พบความสัมพันธ์ drawing ซ้ำซ้อนใน {rels_p}: {norm_t}"
+                                seen_drw_targets.add((rtype, norm_t))
+                            if rel.attrib.get('TargetMode', '').lower() != 'external' and norm_t and not re.match(r'^[a-z]+://', norm_t, re.I):
+                                if norm_t not in names:
+                                    return False, f"ความสัมพันธ์ {rels_p} ({rid}) ชี้ไปไฟล์ที่ไม่มีอยู่จริง: {norm_t}"
+                    missing_rids = rids_in_sheet - set(rids_in_rels.keys())
+                    if missing_rids:
+                        return False, f"{n} อ้างอิง r:id ที่ไม่มีใน {rels_p}: {sorted(missing_rids)}"
+        return True, "OK"
+    except Exception as e:
+        return False, f"ตรวจสอบแพ็กเกจ Excel ไม่ผ่าน: {e}"
+
+
 def extract_workbook_drawings(filepath):
-    """ดึงข้อมูลไฟล์ภาพวาด (Drawings, VML, Shapes, Buttons) และความสัมพันธ์ทั้งหมดจากไฟล์ zip ต้นฉบับ"""
-    drawings = {}
+    """ดึงข้อมูลไฟล์ภาพวาด (Drawings, VML, Shapes, Buttons, Media, Controls) และความสัมพันธ์ของแต่ละชีทจากไฟล์ต้นฉบับ"""
+    drawings = {
+        'files': {},
+        'sheet_rels': {},
+        'content_types': [],
+    }
     if not filepath or not os.path.exists(filepath):
         return drawings
     try:
+        import xml.etree.ElementTree as ET
         with zipfile.ZipFile(filepath, 'r') as z:
             for n in z.namelist():
-                if 'drawing' in n or 'vml' in n or (n.startswith('xl/worksheets/_rels/') and n.endswith('.rels')):
-                    drawings[n] = z.read(n)
+                nl = n.lower()
+                if (nl.startswith('xl/drawings/') or 'vml' in nl
+                        or nl.startswith('xl/media/') or nl.startswith('xl/ctrlprops/')
+                        or nl.startswith('xl/activex/')):
+                    drawings['files'][n] = z.read(n)
+                elif nl.startswith('xl/worksheets/_rels/') and nl.endswith('.rels'):
+                    sheet_rels_bytes = z.read(n)
+                    try:
+                        root = ET.fromstring(sheet_rels_bytes)
+                        rel_entries = []
+                        seen = set()
+                        for rel in root:
+                            rtype = rel.attrib.get('Type', '')
+                            target = rel.attrib.get('Target', '')
+                            if rtype.endswith('/drawing') or rtype.endswith('/vmlDrawing') or rtype.endswith('/ctrlProp'):
+                                norm_t = _normalize_ooxml_target('xl/worksheets', target)
+                                if (rtype, norm_t) not in seen:
+                                    seen.add((rtype, norm_t))
+                                    rel_entries.append({'type': rtype, 'target': target, 'norm_target': norm_t})
+                        if rel_entries:
+                            drawings['sheet_rels'][n] = rel_entries
+                    except Exception:
+                        pass
+            if '[Content_Types].xml' in z.namelist():
+                ct_text = z.read('[Content_Types].xml').decode('utf-8', 'ignore')
+                for tag in re.findall(r'<(?:Override|Default)\b[^>]+(?:drawing|vml|ctrlProp|activeX)[^>]*/>', ct_text, re.I):
+                    drawings['content_types'].append(tag)
     except Exception:
         pass
     return drawings
 
 
+def _insert_sheet_drawing_tag(sheet_xml, tag_name, rid):
+    """แทรกหรือปรับ r:id ของแท็ก <drawing>/<legacyDrawing> พร้อม xmlns:r ในตำแหน่งที่ถูกต้องตามมาตรฐาน OOXML"""
+    REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pat = re.compile(rf'<{tag_name}\b[^>]*r:id="([^"]+)"[^>]*/?>')
+    m = pat.search(sheet_xml)
+    if m:
+        old_tag = m.group(0)
+        new_tag = re.sub(r'r:id="[^"]+"', f'r:id="{rid}"', old_tag, count=1)
+        if 'xmlns:r=' not in new_tag and 'xmlns:r=' not in sheet_xml[:600]:
+            new_tag = new_tag.replace(f'<{tag_name}', f'<{tag_name} xmlns:r="{REL_NS}"', 1)
+        if new_tag != old_tag:
+            return sheet_xml.replace(old_tag, new_tag, 1), True
+        return sheet_xml, False
+
+    ins_tag = f'<{tag_name} xmlns:r="{REL_NS}" r:id="{rid}"/>'
+    anchors = ('<legacyDrawing', '<tableParts', '<extLst', '</worksheet>') if tag_name == 'drawing' else ('<tableParts', '<extLst', '</worksheet>')
+    for anchor in anchors:
+        idx = sheet_xml.find(anchor)
+        if idx != -1:
+            return sheet_xml[:idx] + ins_tag + sheet_xml[idx:], True
+    return sheet_xml, False
+
+
 def restore_workbook_drawings(filepath, drawings_dict):
-    """คืนค่าไฟล์ภาพวาดและปุ่ม Macro (VBA Buttons) ทั้งหมดกลับเข้าไฟล์ zip หลัง openpyxl บันทึกเสร็จ ป้องกันปุ่มหาย 100%"""
+    """
+    คืนค่าไฟล์ภาพวาดและปุ่ม Macro (VBA Buttons) ทั้งหมดกลับเข้าไฟล์ zip หลัง openpyxl บันทึกเสร็จ
+    โดย normalize พาธ target ('/xl/drawings/...' == '../drawings/...') และซิงค์ r:id ให้ตรงกัน 100%
+    ไม่มีความสัมพันธ์ซ้ำซ้อนและมี xmlns:r ครบถ้วน
+    """
     if not filepath or not os.path.exists(filepath) or not drawings_dict:
         return False
+    files_map = drawings_dict.get('files', {}) if isinstance(drawings_dict, dict) and 'files' in drawings_dict else drawings_dict
+    sheet_rels_map = drawings_dict.get('sheet_rels', {}) if isinstance(drawings_dict, dict) and 'files' in drawings_dict else {}
+    ct_tags = drawings_dict.get('content_types', []) if isinstance(drawings_dict, dict) and 'files' in drawings_dict else []
+    if not files_map and not sheet_rels_map:
+        return False
+
+    import xml.etree.ElementTree as ET
+    RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+
     temp_zip = f"{filepath}.drawings_tmp"
     try:
         with zipfile.ZipFile(filepath, 'r') as z_in:
+            in_names = set(z_in.namelist())
+            patched_entries = {}
+
+            # ซิงค์ความสัมพันธ์ drawing / vmlDrawing ใน sheet*.xml.rels และแท็ก <drawing>/<legacyDrawing> ใน sheet*.xml
+            for rels_path, orig_rels in sheet_rels_map.items():
+                sheet_name = os.path.basename(rels_path)[:-5]  # ตัด '.rels' -> 'sheet1.xml'
+                sheet_path = f"xl/worksheets/{sheet_name}"
+                if sheet_path not in in_names:
+                    continue
+
+                if rels_path in in_names:
+                    try:
+                        rels_root = ET.fromstring(z_in.read(rels_path))
+                    except Exception:
+                        rels_root = ET.Element(f"{{{RELS_NS}}}Relationships")
+                else:
+                    rels_root = ET.Element(f"{{{RELS_NS}}}Relationships")
+
+                # จับคู่ด้วย (rtype, normalized_target) และตัดความสัมพันธ์ drawing ซ้ำซ้อนออก (หากมี)
+                used_nums = []
+                existing_by_norm = {}
+                duplicates_to_remove = []
+                for rel in list(rels_root):
+                    rid = rel.attrib.get('Id', '')
+                    rtype = rel.attrib.get('Type', '')
+                    norm_t = _normalize_ooxml_target('xl/worksheets', rel.attrib.get('Target', ''))
+                    m_id = re.match(r'^rId(\d+)$', rid)
+                    if m_id:
+                        used_nums.append(int(m_id.group(1)))
+                    key = (rtype, norm_t)
+                    if key in existing_by_norm and (rtype.endswith('/drawing') or rtype.endswith('/vmlDrawing')):
+                        duplicates_to_remove.append(rel)
+                    else:
+                        existing_by_norm[key] = rid
+
+                rels_changed = False
+                for dup in duplicates_to_remove:
+                    rels_root.remove(dup)
+                    rels_changed = True
+
+                next_num = (max(used_nums) + 1) if used_nums else 1
+                drawing_rid = None
+                vml_rid = None
+
+                for entry in orig_rels:
+                    rtype = entry['type']
+                    target = entry['target']
+                    norm_t = entry.get('norm_target') or _normalize_ooxml_target('xl/worksheets', target)
+                    rid = existing_by_norm.get((rtype, norm_t))
+                    if not rid:
+                        rid = f"rId{next_num}"
+                        next_num += 1
+                        ET.SubElement(rels_root, f"{{{RELS_NS}}}Relationship", {
+                            'Id': rid, 'Type': rtype, 'Target': target
+                        })
+                        existing_by_norm[(rtype, norm_t)] = rid
+                        rels_changed = True
+                    if rtype.endswith('/drawing'):
+                        drawing_rid = rid
+                    elif rtype.endswith('/vmlDrawing'):
+                        vml_rid = rid
+
+                if rels_changed:
+                    ET.register_namespace('', RELS_NS)
+                    patched_entries[rels_path] = ET.tostring(rels_root, encoding='utf-8', xml_declaration=True)
+
+                sheet_xml = z_in.read(sheet_path).decode('utf-8', 'ignore')
+                sheet_changed = False
+                if drawing_rid:
+                    sheet_xml, ch1 = _insert_sheet_drawing_tag(sheet_xml, 'drawing', drawing_rid)
+                    sheet_changed = sheet_changed or ch1
+                if vml_rid:
+                    sheet_xml, ch2 = _insert_sheet_drawing_tag(sheet_xml, 'legacyDrawing', vml_rid)
+                    sheet_changed = sheet_changed or ch2
+
+                if sheet_changed:
+                    patched_entries[sheet_path] = sheet_xml.encode('utf-8')
+
+            # เติม Content_Types ที่ขาดหาย (หากมี)
+            if ct_tags and '[Content_Types].xml' in in_names:
+                ct_xml = z_in.read('[Content_Types].xml').decode('utf-8', 'ignore')
+                ct_changed = False
+                for tag in ct_tags:
+                    m_part = re.search(r'PartName="([^"]+)"', tag, re.I)
+                    m_ext = re.search(r'Extension="([^"]+)"', tag, re.I)
+                    key_check = m_part.group(1) if m_part else (f'Extension="{m_ext.group(1)}"' if m_ext else tag)
+                    if key_check not in ct_xml:
+                        ct_xml = ct_xml.replace('</Types>', f'{tag}</Types>', 1)
+                        ct_changed = True
+                if ct_changed:
+                    patched_entries['[Content_Types].xml'] = ct_xml.encode('utf-8')
+
             with zipfile.ZipFile(temp_zip, 'w', compression=zipfile.ZIP_DEFLATED) as z_out:
                 for item in z_in.infolist():
-                    if item.filename in drawings_dict:
-                        z_out.writestr(item, drawings_dict[item.filename])
+                    fname = item.filename
+                    if fname in patched_entries:
+                        z_out.writestr(item, patched_entries[fname])
+                    elif fname in files_map and (fname.lower().startswith('xl/drawings/') or 'vml' in fname.lower()):
+                        z_out.writestr(item, files_map[fname])
                     else:
-                        z_out.writestr(item, z_in.read(item.filename))
-                
-                existing = set(z_in.namelist())
-                for d_name, d_bytes in drawings_dict.items():
-                    if d_name not in existing:
+                        z_out.writestr(item, z_in.read(fname))
+
+                written = set(in_names)
+                for fname, fbytes in patched_entries.items():
+                    if fname not in written:
+                        z_out.writestr(fname, fbytes)
+                        written.add(fname)
+                for d_name, d_bytes in files_map.items():
+                    if d_name not in written:
                         z_out.writestr(d_name, d_bytes)
-        shutil.move(temp_zip, filepath)
+                        written.add(d_name)
+        os.replace(temp_zip, filepath)
         return True
     except Exception:
         if os.path.exists(temp_zip):
@@ -3088,7 +4139,7 @@ def merge_scan_times(existing_str, new_str):
         fmt_t = f"{int(hh):02d}:{int(mm):02d}"
         if fmt_t not in unique_times:
             unique_times.append(fmt_t)
-    unique_times.sort()
+    unique_times.sort(key=lambda t: normalize_workday_decimal(to_decimal_hours(t)) or 0.0)
     return " ".join(unique_times)
 
 
@@ -3107,7 +4158,7 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
         return {'success': False, 'error': "ไม่พบข้อมูลรายการสแกนนิ้วที่จะบันทึก"}
 
     is_xlsm = str(main_file).lower().endswith('.xlsm')
-    orig_drawings = extract_workbook_drawings(main_file) if is_xlsm else {}
+    orig_drawings = extract_workbook_drawings(main_file)
     try:
         wb = openpyxl.load_workbook(main_file, keep_vba=is_xlsm)
     except PermissionError:
@@ -3120,6 +4171,9 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
 
     sheet_date_map = map_workbook_sheets(wb)
     cfg = dict(col_config or get_default_column_config())
+
+    # ย้ายเวลาสแกนหลังเที่ยงคืนถึง 04:00 น. จากวันถัดไป (D+1) กลับไปต่อท้ายในวันเดิม (D) ก่อนจัดกลุ่ม
+    scan_records, overnight_carried = _carry_after_midnight_import_records(wb, sheet_date_map, scan_records, cfg)
 
     # Group records by date
     by_date = {}
@@ -3180,12 +4234,12 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
 
             for idx, r_item in enumerate(consolidated_recs):
                 target_row = start_row + idx
-                r_id = r_item.get('ac_no', '').strip()
-                r_name = r_item.get('name', '').strip()
-                r_dept = r_item.get('dept', '').strip()
+                r_id = _sanitize_excel_text(r_item.get('ac_no', '')).strip()
+                r_name = _sanitize_excel_text(r_item.get('name', '')).strip()
+                r_dept = _sanitize_excel_text(r_item.get('dept', '')).strip()
                 d_obj = r_item.get('date')
-                d_str = d_obj.strftime('%d/%m/%Y') if hasattr(d_obj, 'strftime') else str(d_obj or '')
-                t_str = r_item.get('time', '').strip()
+                d_str = _sanitize_excel_text(d_obj.strftime('%d/%m/%Y') if hasattr(d_obj, 'strftime') else str(d_obj or ''))
+                t_str = _sanitize_excel_text(r_item.get('time', '')).strip()
 
                 if r_id.isdigit():
                     ws[f"{emp_id_col}{target_row}"].value = int(r_id)
@@ -3207,9 +4261,9 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
         else:
             # ชีทมีข้อมูลพนักงานเดิมอยู่แล้ว: อัปเดตเวลาลงช่อง E ให้ตรงกับพนักงาน
             for r_item in d_recs:
-                r_id = r_item.get('ac_no', '').strip()
-                r_name = clean_thai_name(r_item.get('name', ''))
-                t_str = r_item.get('time', '').strip()
+                r_id = _sanitize_excel_text(r_item.get('ac_no', '')).strip()
+                r_name = clean_thai_name(_sanitize_excel_text(r_item.get('name', '')))
+                t_str = _sanitize_excel_text(r_item.get('time', '')).strip()
 
                 if not t_str:
                     empty_count += 1
@@ -3225,8 +4279,10 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
                             break
 
                 if target_row:
-                    cur_val = str(ws[f"{scan_col}{target_row}"].value or '').strip()
-                    ws[f"{scan_col}{target_row}"].value = merge_scan_times(cur_val, t_str) if cur_val else t_str
+                    cur_val = _sanitize_excel_text(ws[f"{scan_col}{target_row}"].value or '').strip()
+                    ws[f"{scan_col}{target_row}"].value = _sanitize_excel_text(
+                        merge_scan_times(cur_val, t_str) if cur_val else t_str
+                    )
                     updated_count += 1
                     sheets_touched.add(s_name)
                 else:
@@ -3238,30 +4294,58 @@ def inject_fingerprint_scans_to_workbook(main_file, scan_records, col_config=Non
                         'time': t_str
                     })
 
-    try:
-        bak_file = f"{main_file}.bak"
-        shutil.copy2(main_file, bak_file)
-    except Exception:
-        pass
+    # สร้างไฟล์สำรองแบบระบุวัน-เวลาในโฟลเดอร์ Backup_STAFF_TIME ทุกครั้งก่อนบันทึก (ไม่เขียนทับไฟล์สำรองเดิม)
+    backup_file = create_timestamped_backup(main_file)
 
+    # บันทึกผ่าน Safe Staging + คืนค่า Drawings + ตรวจสอบโครงสร้าง OOXML ก่อนแทนที่ไฟล์จริง
+    ts_stage = datetime.now().strftime("%Y%m%d_%H%M%S")
+    staging_file = f"{main_file}.staging_{ts_stage}.tmp"
     try:
         sanitize_summary_sheet_headers(wb)
-        wb.save(main_file)
+        wb.save(staging_file)
         wb.close()
-        if is_xlsm and orig_drawings:
-            restore_workbook_drawings(main_file, orig_drawings)
+        if orig_drawings and (orig_drawings.get('files') or orig_drawings.get('sheet_rels')):
+            restore_workbook_drawings(staging_file, orig_drawings)
+
+        pkg_ok, pkg_msg = verify_excel_package_integrity(staging_file)
+        if not pkg_ok:
+            try:
+                if os.path.exists(staging_file):
+                    os.remove(staging_file)
+            except Exception:
+                pass
+            return {
+                'success': False,
+                'backup_file': backup_file,
+                'error': f"ตรวจพบโครงสร้างไฟล์ Excel ผิดปกติก่อนบันทึก ({pkg_msg})\nระบบยกเลิกการเขียนทับเพื่อปกป้องไฟล์ต้นฉบับของท่านแล้ว"
+            }
+
+        os.replace(staging_file, main_file)
     except PermissionError:
+        try:
+            if os.path.exists(staging_file):
+                os.remove(staging_file)
+        except Exception:
+            pass
         return {
             'success': False,
+            'backup_file': backup_file,
             'error': f"ไฟล์ {os.path.basename(main_file)} กำลังถูกเปิดอยู่ในโปรแกรม Excel กรุณาปิดโปรแกรม Excel แล้วลองใหม่อีกครั้ง"
         }
     except Exception as e:
-        return {'success': False, 'error': f"ไม่สามารถบันทึกไฟล์ Excel ได้: {e}"}
+        try:
+            if os.path.exists(staging_file):
+                os.remove(staging_file)
+        except Exception:
+            pass
+        return {'success': False, 'backup_file': backup_file, 'error': f"ไม่สามารถบันทึกไฟล์ Excel ได้: {e}"}
 
     return {
         'success': True,
         'updated_count': updated_count,
         'empty_count': empty_count,
+        'overnight_carried': overnight_carried,
+        'backup_file': backup_file,
         'unmatched_count': len(unmatched_emps),
         'sheets_updated': len(sheets_touched),
         'dates_processed': len(by_date),
@@ -3282,7 +4366,7 @@ class ManualDialog(ctk.CTkToplevel):
         self.parent = parent
         self.title("คู่มือการใช้งานระบบ CNT STAFF TIME AUTOMATION - BY WERAWAT THAMRONGDULLAPARK")
         center_window(self, 1180, 860, parent)
-        self.minsize(1040, 720)
+        set_adaptive_minsize(self, 860, 560, parent)
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
@@ -3501,15 +4585,16 @@ class ManualDialog(ctk.CTkToplevel):
         c1 = self._create_card(scroll, "กฎเวลาเข้า-ออก", "#d97706", "⏰ กฎเวลาการเข้า-ออกงาน (Attendance Rules)")
         desc1 = (
             "1. เข้างานช่วงเช้า (Check-in ลงช่อง L):\n"
-            "   • หากมีใบแจ้งเวลาในช่วง 04:00 - 11:30 น. ➔ บันทึกเวลาเข้างานมาตรฐานเป็น 07:30 อัตโนมัติ\n\n"
-            "2. เลิกงานช่วงเย็น (Check-out ลงช่อง M):\n"
-            "   • ระบบพิจารณาเวลาตั้งแต่ 16:30 เป็นต้นไป โดยปัดเศษนาทีลงเป็นช่วงละ 30 นาที (:00 หรือ :30) เสมอ\n"
+            "   • หากมีใบแจ้งเวลาในช่วง 04:01 - 11:30 น. ➔ บันทึกเวลาเข้างานมาตรฐานเป็น 07:30 อัตโนมัติ\n\n"
+            "2. เลิกงานช่วงเย็น/ดึกข้ามเที่ยงคืน (Check-out ลงช่อง M):\n"
+            "   • รองรับเวลาเลิกงานตั้งแต่ 16:30 น. และหลังเที่ยงคืนจนถึง 04:00 น. ของวันถัดไป โดยปัดเศษนาทีลงช่วงละ 30 นาที (:00 หรือ :30) เสมอ\n"
             "     - 16:55  ➔  ปัดลงเป็น  16:30\n"
             "     - 17:00  ➔  คงเดิมที่   17:00\n"
             "     - 17:10  ➔  ปัดลงเป็น  17:00\n"
             "     - 17:33  ➔  ปัดลงเป็น  17:30\n"
             "     - 18:05  ➔  ปัดลงเป็น  18:00\n"
-            "     - 18:31  ➔  ปัดลงเป็น  18:30\n\n"
+            "     - 18:31  ➔  ปัดลงเป็น  18:30\n"
+            "     - 01:45  ➔  ปัดลงเป็น  01:30 (เลิกดึกหลังเที่ยงคืน)\n\n"
             "3. เติมหมายเหตุอัตโนมัติ:\n"
             "   • ระบบจะเติมคำว่า 'มีใบแจ้งฯ' ลงในช่องประเภทลา (ช่อง G) ให้โดยอัตโนมัติ เพื่อให้ผู้ดูแลตรวจสอบได้ง่าย"
         )
@@ -3656,7 +4741,7 @@ class PreviewDialog(ctk.CTkToplevel):
 
         self.title("ตรวจสอบรายการแก้ไขทั้งหมดในไฟล์ STAFF TIME (Pre-Check Preview)")
         center_window(self, 1200, 860, parent)
-        self.minsize(1060, 720)
+        set_adaptive_minsize(self, 860, 560, parent)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -4014,7 +5099,7 @@ class InspectorDialog(ctk.CTkToplevel):
 
         self.title("ระบบตรวจสอบข้อมูลรายบุคคล (Employee Quick Inspector)")
         center_window(self, 1160, 840, parent)
-        self.minsize(1020, 720)
+        set_adaptive_minsize(self, 860, 560, parent)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -4315,7 +5400,7 @@ class AnalyticsDialog(ctk.CTkToplevel):
 
         self.title("สถิติภาพรวมเวลาทำงานและวันลา (STAFF TIME Analytics)")
         center_window(self, 1140, 840, parent)
-        self.minsize(1020, 720)
+        set_adaptive_minsize(self, 860, 560, parent)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -4494,7 +5579,8 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
     """
     วิเคราะห์ข้อมูลสแกนดิบและเวลาทำงานในทุกชีท เพื่อหาความผิดปกติ:
     1. missing_punch: สแกนขาเดียว (มีเฉพาะเข้า หรือมีเฉพาะออก)
-    2. unrecorded_absence: ขาดงานโดยไม่แจ้ง (วันทำงานปกติ ไม่มีสแกน และไม่มีข้อมูลการลา)
+    2. incomplete_hours: ทำงานไม่ครบ 8 ชม. (ไม่รวมพัก 1 ชม.) และเข้าข่ายต้องลาครึ่งวันเช้า/บ่ายโดยไม่มีใบลา (ไม่รวมเข้าสาย)
+    3. unrecorded_absence: ขาดงานโดยไม่แจ้ง (วันทำงานปกติ ไม่มีสแกน และไม่มีข้อมูลการลา)
 
     พารามิเตอร์ skip_sunday / skip_holiday: หากเป็น True จะข้ามวันอาทิตย์หรือวันหยุดบริษัท (ปกติ HR ไม่รับใบแจ้งฯ)
     รองรับทั้ง main_source เป็น filepath (str) หรือ openpyxl.Workbook
@@ -4524,6 +5610,7 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
     counts = {
         'total': 0,
         'missing_punch': 0,
+        'incomplete_hours': 0,
         'unrecorded_absence': 0,
         'sheets_checked': len(sheets)
     }
@@ -4561,7 +5648,11 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
         except Exception:
             pass
 
-    for dt, sheet_name in sheets.items():
+    overnight_ctx = _collect_cross_day_overnight_transfers(wb, sheets, col_config=cfg)
+    effective_scans = overnight_ctx['effective_scans']
+    moved_out_info = overnight_ctx['moved_out_info']
+
+    for dt, sheet_name in sorted(sheets.items()):
         ws = wb[sheet_name]
         is_holiday, h_name = is_company_holiday(dt, ws)
         is_sunday = (dt.weekday() == 6)
@@ -4600,12 +5691,27 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
             # 3. เวลาค่าที่ปรับตามการลาแล้ว: ช่อง L (Check-in) และ M (Check-Out)
             l_val = ws[f"{checkin_col}{r}"].value
             m_val = ws[f"{checkout_col}{r}"].value
+            raw_m_val_orig = m_val
             has_l = is_valid_time(l_val)
             has_m = is_valid_time(m_val)
 
-            # 4. สแกนดิบในช่อง E
-            scan_val = ws[f"{scan_col}{r}"].value
+            # 4. สแกนดิบในช่อง E (รวมเวลาเลิกงานหลังเที่ยงคืนถึง 04:00 น. ที่ดึงกลับมาจากวันถัดไป D+1)
+            row_key = (sheet_name, r)
+            raw_scan_val = ws[f"{scan_col}{r}"].value
+            scan_val = effective_scans[row_key] if row_key in effective_scans else raw_scan_val
             has_in_raw, has_out_raw, scans_list, e_dec, l_dec = check_fingerprint_scans(scan_val)
+
+            # หากเวลาช่วง 00:00 - 04:00 น. ของแถวนี้ถูกย้ายไปปิดกะวันก่อนหน้าแล้ว (D+1 -> D)
+            # ไม่ใช้ค่า Time-In/Out หรือ Check-in/Out ที่ Excel เคยคำนวณค้างจากสแกนหลังเที่ยงคืนนั้น
+            if row_key in moved_out_info and not has_system_notification:
+                has_j = False
+                has_k = False
+                has_l = False
+                has_m = False
+                j_val = None
+                k_val = None
+                l_val = None
+                m_val = None
 
             # === ดับเบิลเช็คทั้งค่าจริงและค่าที่ปรับตามการลาแล้ว ===
             # ยืนยันเวลาเข้า (IN) หาก:
@@ -4625,12 +5731,49 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
                 in_confirmed = True
                 out_confirmed = True
 
-            # ถ้าทั้งเวลาเข้าและเวลาออกได้รับการยืนยันครบถ้วน -> ข้อมูลสมบูรณ์ ไม่มีความผิดปกติ
-            if in_confirmed and out_confirmed:
-                continue
-
             # หากมีรายการแจ้งในระบบแล้ว (มีใบลา หรือใบแจ้งฯ ในช่อง G หรือรหัสวันลาในช่อง Q) -> ข้อมูลได้รับอนุมัติ/บันทึกแล้ว ไม่ถือว่าไม่มีแจ้ง
             if has_system_notification:
+                continue
+
+            # ถ้าทั้งเวลาเข้าและเวลาออกได้รับการยืนยันครบถ้วน -> ตรวจเพิ่มเฉพาะวันทำงานปกติว่าทำงานไม่ครบ 8 ชม. (เข้าข่ายต้องลาครึ่งวัน) หรือไม่
+            if in_confirmed and out_confirmed:
+                if not is_sunday and not is_holiday:
+                    t_in_dec, t_in_str = _resolve_time_component(l_val, has_l, j_val, has_j, e_dec, scans_list, pick_earliest=True)
+                    t_out_dec, t_out_str = _resolve_time_component(m_val, has_m, k_val, has_k, l_dec, scans_list, pick_earliest=False)
+                    checkout_explicit_missing = str(raw_m_val_orig or '').strip() in ['ไม่ได้แสกน', 'ไม่ได้สแกน']
+                    half_issue = evaluate_half_day_leave_requirement(
+                        t_in_dec, t_out_dec, checkout_explicit_missing=checkout_explicit_missing
+                    )
+                    if half_issue is not None:
+                        half_label = "เช้า" if half_issue['half_type'] == 'morning' else "บ่าย"
+                        hrs_str = f"{half_issue['net_hours']:g}"
+                        item_label = f"ต้องลาครึ่งวัน{half_label}"
+                        note = f"{t_in_str} - {t_out_str} ({hrs_str} ชม.) ไม่มีใบลา"
+                        detail = f"ทำงาน {t_in_str} - {t_out_str} (สุทธิ {hrs_str} ชม. ไม่รวมพัก 1 ชม.) และไม่พบใบลาครึ่งวัน{half_label}"
+                        action = f"ติดตามขอใบลาครึ่งวัน{half_label} (หรือใบแจ้งเวลาทำงานหากข้อมูลคลาดเคลื่อน)"
+                        anomalies.append({
+                            'category': 'incomplete_hours',
+                            'category_desc': 'ไม่ครบ 8 ชม. (ขาดใบลา)',
+                            'sheet': sheet_name,
+                            'date': dt.strftime('%d/%m/%Y'),
+                            'date_obj': dt,
+                            'emp_id': emp_id,
+                            'emp_name': emp_name,
+                            'scan_raw': str(scan_val or '-'),
+                            'scans_list': scans_list,
+                            'scans_str': f"{t_in_str} - {t_out_str}",
+                            'net_hours': half_issue['net_hours'],
+                            'half_type': half_issue['half_type'],
+                            'item': item_label,
+                            'note': note,
+                            'detail': detail,
+                            'action_needed': action,
+                            'is_sunday': False,
+                            'is_holiday': False,
+                            'holiday_name': h_name or ''
+                        })
+                        counts['incomplete_hours'] += 1
+                        counts['total'] += 1
                 continue
 
             # --- ตรวจจับความผิดปกติที่แท้จริง ---
@@ -4800,7 +5943,7 @@ def populate_unrecorded_sheet_in_workbook(wb, anomalies=None, filename="", col_c
     ws.column_dimensions['C'].width = 0
     ws.column_dimensions['D'].width = 13.0
     ws.column_dimensions['E'].width = 22.0
-    ws.column_dimensions['F'].width = 32.0
+    ws.column_dimensions['F'].width = 38.0
     ws.column_dimensions['G'].width = 15.0
 
     # 4. ล้างข้อมูลเก่าแถว 3 ขึ้นไป เฉพาะคอลัมน์ A ถึง G (ไม่แตะคอลัมน์โน้ต I เป็นต้นไป)
@@ -4839,6 +5982,9 @@ def populate_unrecorded_sheet_in_workbook(wb, anomalies=None, filename="", col_c
                 else:
                     item_name = item_name or 'ลืมสแกนออก'
                     note = note or (f"มีเวลาเข้า ({scans_str})" if scans_str and scans_str != '-' else "มีเวลาเข้า")
+            elif cat == 'incomplete_hours':
+                item_name = item_name or 'ต้องลาครึ่งวัน'
+                note = note or (f"{scans_str} ไม่มีใบลา" if scans_str and scans_str != '-' else "ทำงานไม่ครบ 8 ชม. ไม่มีใบลา")
             else:
                 item_name = item_name or 'ไม่พบสแกนและไม่ลา'
                 note = note or 'ไม่พบสแกนนิ้วและไม่มีบันทึกการลา'
@@ -4921,7 +6067,7 @@ class AnomalyDialog(ctk.CTkToplevel):
 
         self.title("ระบบวิเคราะห์เวลาทำงานและสแกนผิดปกติอัจฉริยะ (Smart Attendance Anomaly Analyzer)")
         center_window(self, 1180, 860, parent)
-        self.minsize(1040, 720)
+        set_adaptive_minsize(self, 860, 560, parent)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -4961,7 +6107,7 @@ class AnomalyDialog(ctk.CTkToplevel):
 
         lbl_sub = ctk.CTkLabel(
             header,
-            text="ตรวจจับสแกนขาเดียว, ลืมสแกนเข้า/ออก, และไม่พบการลงเวลาในวันทำงาน สำหรับทุกโครงการของ CNT",
+            text="ตรวจจับสแกนขาเดียว, ทำงานไม่ครบ 8 ชม. (ต้องลาครึ่งวัน), และไม่พบการลงเวลาในวันทำงาน สำหรับทุกโครงการของ CNT",
             font=ctk.CTkFont(family=self.font_family, size=18),
             text_color=COLOR_TEXT_SECONDARY
         )
@@ -4970,13 +6116,14 @@ class AnomalyDialog(ctk.CTkToplevel):
         # 2. Summary Bento KPI Cards
         self.kpi_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.kpi_frame.pack(fill="x", padx=18, pady=(12, 6))
-        for i in range(4):
+        for i in range(5):
             self.kpi_frame.grid_columnconfigure(i, weight=1)
 
-        self.lbl_kpi_total = self._create_kpi_card(self.kpi_frame, 0, "⚠️ รายการผิดปกติทั้งหมด", "-", "#b45309", "#fffbeb")
+        self.lbl_kpi_total = self._create_kpi_card(self.kpi_frame, 0, "⚠️ ผิดปกติทั้งหมด", "-", "#b45309", "#fffbeb")
         self.lbl_kpi_punch = self._create_kpi_card(self.kpi_frame, 1, "⏳ ลืมสแกน (ขาเดียว)", "-", "#b91c1c", "#fef2f2")
-        self.lbl_kpi_absent = self._create_kpi_card(self.kpi_frame, 2, "🚫 ไม่พบสแกนและไม่ลา", "-", "#c2410c", "#fff7ed")
-        self.lbl_kpi_sheets = self._create_kpi_card(self.kpi_frame, 3, "📑 จำนวนวันที่ตรวจพบ", "-", "#0369a1", "#f0f9ff")
+        self.lbl_kpi_incomplete = self._create_kpi_card(self.kpi_frame, 2, "⏰ ไม่ครบ 8 ชม.", "-", "#6d28d9", "#f5f3ff")
+        self.lbl_kpi_absent = self._create_kpi_card(self.kpi_frame, 3, "🚫 ไม่พบสแกน/ไม่ลา", "-", "#c2410c", "#fff7ed")
+        self.lbl_kpi_sheets = self._create_kpi_card(self.kpi_frame, 4, "📑 วันที่ตรวจพบ", "-", "#0369a1", "#f0f9ff")
 
         # 2.5 Visual Attendance Distribution Gauge (UI/UX Pro Max Bento)
         self.gauge_frame = ctk.CTkFrame(self, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
@@ -4984,9 +6131,9 @@ class AnomalyDialog(ctk.CTkToplevel):
 
         gf_top = ctk.CTkFrame(self.gauge_frame, fg_color="transparent")
         gf_top.pack(fill="x", padx=16, pady=(10, 6))
-        lbl_g_title = ctk.CTkLabel(gf_top, text="📊 สัดส่วนความสมบูรณ์ของเวลาทำงาน (Attendance Health Gauge)", font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#0f172a")
+        lbl_g_title = ctk.CTkLabel(gf_top, text="📊 สัดส่วนความสมบูรณ์ของเวลาทำงาน", font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#0f172a")
         lbl_g_title.pack(side="left")
-        self.lbl_gauge_pct = ctk.CTkLabel(gf_top, text="กำลังวิเคราะห์ข้อมูล...", font=ctk.CTkFont(family=self.font_family_bold, size=18), text_color="#475569")
+        self.lbl_gauge_pct = ctk.CTkLabel(gf_top, text="กำลังวิเคราะห์ข้อมูล...", font=ctk.CTkFont(family=self.font_family_bold, size=17), text_color="#475569")
         self.lbl_gauge_pct.pack(side="right")
 
         self.bar_bg = ctk.CTkFrame(self.gauge_frame, fg_color="#e2e8f0", height=18, corner_radius=9)
@@ -5054,16 +6201,16 @@ class AnomalyDialog(ctk.CTkToplevel):
         )
         self.lbl_excluded_badge.pack(side="right")
 
-        # 3. Filter & Controls Bar
+        # 3. Filter & Controls Bar (แยกแถวค้นหาลงแถว 2 เพื่อให้ปุ่มกรองและปุ่มทำงานมีพื้นที่เต็มที่)
         ctrl_frame = ctk.CTkFrame(self, fg_color="transparent")
         ctrl_frame.pack(fill="x", padx=18, pady=8)
-        ctrl_frame.grid_columnconfigure(1, weight=1)
+        ctrl_frame.grid_columnconfigure(0, weight=1)
 
         filter_box = ctk.CTkFrame(ctrl_frame, fg_color="transparent")
         filter_box.grid(row=0, column=0, sticky="w")
 
         self.btn_f_all = ctk.CTkButton(
-            filter_box, text="ทั้งหมด", width=95, height=44, corner_radius=8,
+            filter_box, text="ทั้งหมด", width=90, height=44, corner_radius=8,
             font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#1d4ed8", hover_color="#1e40af", command=lambda: self.set_filter("all")
         )
@@ -5076,31 +6223,23 @@ class AnomalyDialog(ctk.CTkToplevel):
         )
         self.btn_f_punch.pack(side="left", padx=4)
 
+        self.btn_f_incomplete = ctk.CTkButton(
+            filter_box, text="ไม่ครบ 8 ชม.", width=130, height=44, corner_radius=8,
+            font=ctk.CTkFont(family=self.font_family_bold, size=17),
+            fg_color="#f1f5f9", hover_color="#e2e8f0", text_color="#334155", command=lambda: self.set_filter("incomplete_hours")
+        )
+        self.btn_f_incomplete.pack(side="left", padx=4)
+
         self.btn_f_absent = ctk.CTkButton(
-            filter_box, text="ไม่พบสแกน/ไม่ลา", width=155, height=44, corner_radius=8,
+            filter_box, text="ไม่พบสแกน/ไม่ลา", width=150, height=44, corner_radius=8,
             font=ctk.CTkFont(family=self.font_family_bold, size=17),
             fg_color="#f1f5f9", hover_color="#e2e8f0", text_color="#334155", command=lambda: self.set_filter("unrecorded_absence")
         )
         self.btn_f_absent.pack(side="left", padx=4)
 
-        # Search box
-        search_box = ctk.CTkFrame(ctrl_frame, fg_color="transparent")
-        search_box.grid(row=0, column=1, sticky="ew", padx=10)
-        search_box.grid_columnconfigure(0, weight=1)
-
-        self.txt_search = ctk.CTkEntry(
-            search_box,
-            placeholder_text="พิมพ์รหัสพนักงาน หรือชื่อพนักงานเพื่อกรอง...",
-            font=ctk.CTkFont(family=self.font_family, size=18),
-            height=44,
-            corner_radius=8
-        )
-        self.txt_search.grid(row=0, column=0, sticky="ew")
-        self.txt_search.bind("<KeyRelease>", lambda e: self.on_search_changed())
-
         # Action Buttons Container (Right side)
         action_box = ctk.CTkFrame(ctrl_frame, fg_color="transparent")
-        action_box.grid(row=0, column=2, sticky="e")
+        action_box.grid(row=0, column=1, sticky="e")
 
         self.btn_fill_sheet = ctk.CTkButton(
             action_box,
@@ -5126,14 +6265,24 @@ class AnomalyDialog(ctk.CTkToplevel):
         )
         self.btn_export.pack(side="left")
 
-        # 4. Results List Container
-        self.list_scroll = ctk.CTkScrollableFrame(self, fg_color="#f1f5f9", corner_radius=12)
-        self.list_scroll.pack(fill="both", expand=True, padx=18, pady=(4, 10))
-        self.list_scroll.grid_columnconfigure(0, weight=1)
+        # Search box (Full width on row 1)
+        search_box = ctk.CTkFrame(ctrl_frame, fg_color="transparent")
+        search_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        search_box.grid_columnconfigure(0, weight=1)
 
-        # 5. Bottom Status Bar
+        self.txt_search = ctk.CTkEntry(
+            search_box,
+            placeholder_text="พิมพ์รหัสพนักงาน หรือชื่อพนักงานเพื่อกรอง...",
+            font=ctk.CTkFont(family=self.font_family, size=18),
+            height=44,
+            corner_radius=8
+        )
+        self.txt_search.grid(row=0, column=0, sticky="ew")
+        self.txt_search.bind("<KeyRelease>", lambda e: self.on_search_changed())
+
+        # 4. Bottom Status Bar (pack ด้านล่างก่อน list_scroll เพื่อไม่ให้โดนซ่อนเมื่อย่อหน้าจอ/ซูม 125%)
         bot_bar = ctk.CTkFrame(self, fg_color="transparent")
-        bot_bar.pack(fill="x", padx=18, pady=(0, 12))
+        bot_bar.pack(side="bottom", fill="x", padx=18, pady=(0, 12))
 
         self.lbl_status = ctk.CTkLabel(
             bot_bar,
@@ -5156,11 +6305,17 @@ class AnomalyDialog(ctk.CTkToplevel):
         )
         btn_close.pack(side="right")
 
+        # 5. Results List Container
+        self.list_scroll = ctk.CTkScrollableFrame(self, fg_color="#f1f5f9", corner_radius=12, height=120)
+        self.list_scroll.pack(fill="both", expand=True, padx=18, pady=(4, 10))
+        self.list_scroll.grid_columnconfigure(0, weight=1)
+
         # ผูก Tooltip (UI/UX Pro Max)
         add_tooltip(self.chk_skip_sunday, "เมื่อติ๊กเลือก จะไม่นับรายชื่อผู้ลืมสแกนในวันอาทิตย์ (เนื่องจากปกติไม่รับใบแจ้งเวลาวันอาทิตย์)")
         add_tooltip(self.chk_skip_holiday, "เมื่อติ๊กเลือก จะไม่นับรายชื่อผู้ลืมสแกนในวันหยุดบริษัท/นักขัตฤกษ์ (เนื่องจากปกติไม่รับใบแจ้งเวลาวันหยุด)")
         add_tooltip(self.btn_f_all, "แสดงรายการความผิดปกติทั้งหมดที่ตรวจพบ")
         add_tooltip(self.btn_f_punch, "กรองเฉพาะพนักงานที่มีสแกนนิ้วเพียงขาเดียว (ขาดเช้าหรือขาดเย็น)")
+        add_tooltip(self.btn_f_incomplete, "กรองเฉพาะพนักงานที่ทำงานไม่ครบ 8 ชม. (ไม่รวมพัก 1 ชม.) และเข้าข่ายต้องลาครึ่งวันโดยไม่มีใบลา")
         add_tooltip(self.btn_f_absent, "กรองเฉพาะพนักงานที่ไม่มีสแกนนิ้วเลย และไม่ได้ลงวันลา")
         add_tooltip(self.btn_fill_sheet, "กรอกรายชื่อผู้ไม่มีการแจ้งออนไลน์ลงในชีท 'ไม่มีแจ้งในระบบ' ของไฟล์ STAFF TIME ทันที")
         add_tooltip(self.btn_export, "ส่งออกรายงานเป็นไฟล์ Excel ใหม่ตามแบบฟอร์มมาตรฐานของบริษัท")
@@ -5242,10 +6397,12 @@ class AnomalyDialog(ctk.CTkToplevel):
 
         total = len(self.anomalies_data)
         missing_punch = sum(1 for a in self.anomalies_data if a.get('category') == 'missing_punch')
+        incomplete_hrs = sum(1 for a in self.anomalies_data if a.get('category') == 'incomplete_hours')
         unrecorded = sum(1 for a in self.anomalies_data if a.get('category') == 'unrecorded_absence')
 
         self.lbl_kpi_total.configure(text=f"{total:,} จุด")
         self.lbl_kpi_punch.configure(text=f"{missing_punch:,} คน")
+        self.lbl_kpi_incomplete.configure(text=f"{incomplete_hrs:,} จุด")
         self.lbl_kpi_absent.configure(text=f"{unrecorded:,} จุด")
 
         # อัปเดตแถบสัดส่วนความสมบูรณ์ของเวลาทำงาน (Visual Attendance Distribution Gauge)
@@ -5256,19 +6413,24 @@ class AnomalyDialog(ctk.CTkToplevel):
                 pass
         if total > 0:
             pct_punch = (missing_punch / total) * 100
+            pct_inc = (incomplete_hrs / total) * 100
             pct_absent = (unrecorded / total) * 100
             self.lbl_gauge_pct.configure(
-                text=f"ลืมสแกนขาเดียว: {missing_punch} จุด ({pct_punch:.1f}%)  |  ไม่พบสแกน/ไม่ลา: {unrecorded} จุด ({pct_absent:.1f}%)",
+                text=f"ลืมสแกน: {missing_punch} ({pct_punch:.1f}%)  |  ไม่ครบ 8 ชม.: {incomplete_hrs} ({pct_inc:.1f}%)  |  ไม่พบสแกน: {unrecorded} ({pct_absent:.1f}%)",
                 text_color="#0f172a"
             )
             w_punch = missing_punch / total
+            w_inc = incomplete_hrs / total
             w_absent = unrecorded / total
             if w_punch > 0:
                 f_p = ctk.CTkFrame(self.bar_bg, fg_color="#dc2626", corner_radius=0, height=14)
                 f_p.place(relx=0, rely=0, relwidth=w_punch, relheight=1.0)
+            if w_inc > 0:
+                f_i = ctk.CTkFrame(self.bar_bg, fg_color="#7c3aed", corner_radius=0, height=14)
+                f_i.place(relx=w_punch, rely=0, relwidth=w_inc, relheight=1.0)
             if w_absent > 0:
                 f_a = ctk.CTkFrame(self.bar_bg, fg_color="#ea580c", corner_radius=0, height=14)
-                f_a.place(relx=w_punch, rely=0, relwidth=w_absent, relheight=1.0)
+                f_a.place(relx=w_punch + w_inc, rely=0, relwidth=w_absent, relheight=1.0)
         else:
             self.lbl_gauge_pct.configure(
                 text="ข้อมูลเวลาทำงานถูกต้องสมบูรณ์ 100% (ไม่พบจุดผิดปกติในวันทำงาน)",
@@ -5285,9 +6447,18 @@ class AnomalyDialog(ctk.CTkToplevel):
 
     def set_filter(self, filter_name):
         self.active_filter = filter_name
-        self.btn_f_all.configure(fg_color="#1d4ed8" if filter_name == "all" else "#f1f5f9", text_color="#ffffff" if filter_name == "all" else "#334155")
-        self.btn_f_punch.configure(fg_color="#1d4ed8" if filter_name == "missing_punch" else "#f1f5f9", text_color="#ffffff" if filter_name == "missing_punch" else "#334155")
-        self.btn_f_absent.configure(fg_color="#1d4ed8" if filter_name == "unrecorded_absence" else "#f1f5f9", text_color="#ffffff" if filter_name == "unrecorded_absence" else "#334155")
+        filter_buttons = {
+            "all": self.btn_f_all,
+            "missing_punch": self.btn_f_punch,
+            "incomplete_hours": self.btn_f_incomplete,
+            "unrecorded_absence": self.btn_f_absent,
+        }
+        for key, btn in filter_buttons.items():
+            is_active = (filter_name == key)
+            btn.configure(
+                fg_color="#1d4ed8" if is_active else "#f1f5f9",
+                text_color="#ffffff" if is_active else "#334155"
+            )
         self.render_list()
 
     def on_search_changed(self):
@@ -5339,9 +6510,12 @@ class AnomalyDialog(ctk.CTkToplevel):
             )
             lbl_emp.grid(row=0, column=0, sticky="w")
 
-            is_punch = (item['category'] == 'missing_punch')
-            badge_bg = "#fef2f2" if is_punch else "#fff7ed"
-            badge_fg = "#b91c1c" if is_punch else "#c2410c"
+            cat_styles = {
+                'missing_punch': ("#fef2f2", "#b91c1c"),
+                'incomplete_hours': ("#f5f3ff", "#6d28d9"),
+                'unrecorded_absence': ("#fff7ed", "#c2410c"),
+            }
+            badge_bg, badge_fg = cat_styles.get(item.get('category'), ("#fff7ed", "#c2410c"))
             badge_label = item['category_desc']
             if item.get('is_holiday'):
                 badge_label += " (วันหยุดบริษัท)"
@@ -5483,9 +6657,9 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
-        self.title("ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v1.4.5")
-        center_window(self, 1180, 860, parent)
-        self.minsize(1040, 720)
+        self.title(f"ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer) - v{APP_VERSION}")
+        center_window(self, 1100, 800, parent)
+        set_adaptive_minsize(self, 700, 440, parent)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -5532,29 +6706,76 @@ class FingerprintImportDialog(ctk.CTkToplevel):
             print("FingerprintImportDialog DnD error:", e)
 
     def setup_ui(self):
-        # 1. Header (Microsoft Fluent 2 Banner)
-        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0, height=96)
-        header.pack(fill="x")
+        # 1. Header (Microsoft Fluent 2 Banner — ปักหมุดด้านบนเสมอ)
+        header = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0)
+        header.pack(side="top", fill="x")
 
         lbl_t = ctk.CTkLabel(
             header,
             text="📥 ระบบนำเข้าเวลาสแกนลายนิ้วมืออัตโนมัติ (Batch Fingerprint Importer)",
-            font=ctk.CTkFont(family=self.font_family_bold, size=28),
+            font=ctk.CTkFont(family=self.font_family_bold, size=24),
             text_color=COLOR_TEXT_PRIMARY
         )
-        lbl_t.pack(pady=(14, 2))
+        lbl_t.pack(pady=(10, 2), padx=16)
 
         lbl_sub = ctk.CTkLabel(
             header,
-            text="ดึงเวลาจากไฟล์เครื่องสแกน (.csv / .xlsx / .txt) กรอกลงชีทรายวันของไฟล์ STAFF TIME ตามวันและรหัสพนักงานอัตโนมัติ",
-            font=ctk.CTkFont(family=self.font_family, size=18),
-            text_color=COLOR_TEXT_SECONDARY
+            text="ดึงเวลาจากไฟล์เครื่องสแกน (.csv / .xlsx / .txt) กรอกลงชีทรายวันอัตโนมัติ พร้อมสำรองไฟล์ต้นฉบับ (Backup) ทุกครั้งก่อนบันทึก",
+            font=ctk.CTkFont(family=self.font_family, size=16),
+            text_color=COLOR_TEXT_SECONDARY,
+            wraplength=960
         )
-        lbl_sub.pack(pady=(0, 14))
+        lbl_sub.pack(pady=(0, 10), padx=16)
 
-        # Main scrollable area
-        main_content = ctk.CTkFrame(self, fg_color="transparent")
-        main_content.pack(fill="both", expand=True, padx=18, pady=(10, 8))
+        # 2. Bottom Action Bar (ปักหมุดด้านล่างก่อน main_content เสมอ ป้องกันปุ่มหายเมื่อต่อจอนอกหรือจอโน้ตบุ๊กขนาดเล็ก/DPI 125-150%)
+        bot_bar = ctk.CTkFrame(self, fg_color=COLOR_SURFACE, border_width=1, border_color=COLOR_BORDER, corner_radius=0)
+        bot_bar.pack(side="bottom", fill="x")
+
+        bot_inner = ctk.CTkFrame(bot_bar, fg_color="transparent")
+        bot_inner.pack(fill="x", padx=18, pady=(8, 10))
+
+        self.lbl_status_hint = ctk.CTkLabel(
+            bot_inner,
+            text="กรุณาเลือกไฟล์สแกนนิ้วเพื่อเริ่มต้นการกรอกข้อมูลอัตโนมัติ (ระบบจะสำรองไฟล์ต้นฉบับให้อัตโนมัติทุกครั้ง)",
+            font=ctk.CTkFont(family=self.font_family, size=16),
+            text_color="#64748b",
+            anchor="w",
+            justify="left"
+        )
+        self.lbl_status_hint.pack(fill="x", pady=(0, 6))
+
+        bot_btns = ctk.CTkFrame(bot_inner, fg_color="transparent")
+        bot_btns.pack(fill="x")
+
+        btn_close = ctk.CTkButton(
+            bot_btns,
+            text="✕ ปิดหน้าต่าง",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#334155",
+            hover_color="#1e293b",
+            height=46,
+            width=140,
+            corner_radius=10,
+            command=self.destroy
+        )
+        btn_close.pack(side="right")
+
+        self.btn_execute = ctk.CTkButton(
+            bot_btns,
+            text="🚀 เริ่มกรอกเวลาลงไฟล์ STAFF TIME (สำรอง + บันทึกอัตโนมัติ)",
+            font=ctk.CTkFont(family=self.font_family_bold, size=18),
+            fg_color="#059669",
+            hover_color="#047857",
+            height=46,
+            corner_radius=10,
+            state="disabled",
+            command=self.execute_import
+        )
+        self.btn_execute.pack(side="right", padx=(0, 12))
+
+        # 3. Main scrollable area (รองรับทุกความละเอียดหน้าจอและทุก DPI Scaling โดยไม่ดันปุ่มด้านล่างหาย)
+        main_content = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        main_content.pack(side="top", fill="both", expand=True, padx=14, pady=(8, 6))
 
         # 2. Target File Section (Bento Card 1)
         target_card = ctk.CTkFrame(main_content, fg_color="#ffffff", corner_radius=12, border_width=1.5, border_color="#cbd5e1")
@@ -5680,54 +6901,15 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         )
         lbl_preview_title.pack(anchor="w", pady=(4, 4))
 
-        self.scroll_preview = ctk.CTkScrollableFrame(main_content, fg_color="#f8fafc", corner_radius=12, border_width=1, border_color="#cbd5e1")
+        self.scroll_preview = ctk.CTkScrollableFrame(main_content, fg_color="#f8fafc", corner_radius=12, border_width=1, border_color="#cbd5e1", height=220)
         self.scroll_preview.pack(fill="both", expand=True, pady=(0, 6))
         self.scroll_preview.grid_columnconfigure(0, weight=1)
 
         self.render_empty_state()
 
-        # 6. Bottom Action Bar
-        bot_bar = ctk.CTkFrame(self, fg_color="transparent")
-        bot_bar.pack(fill="x", padx=18, pady=(0, 14))
-
-        self.lbl_status_hint = ctk.CTkLabel(
-            bot_bar,
-            text="กรุณาเลือกไฟล์สแกนนิ้วเพื่อเริ่มต้นการกรอกข้อมูลอัตโนมัติ",
-            font=ctk.CTkFont(family=self.font_family, size=17),
-            text_color="#64748b"
-        )
-        self.lbl_status_hint.pack(side="left")
-
-        btn_close = ctk.CTkButton(
-            bot_bar,
-            text="✕ ปิดหน้าต่าง",
-            font=ctk.CTkFont(family=self.font_family_bold, size=18),
-            fg_color="#334155",
-            hover_color="#1e293b",
-            height=50,
-            width=140,
-            corner_radius=10,
-            command=self.destroy
-        )
-        btn_close.pack(side="right")
-
-        self.btn_execute = ctk.CTkButton(
-            bot_bar,
-            text="🚀 เริ่มกรอกเวลาลงไฟล์ STAFF TIME (บันทึกทับอัตโนมัติ)",
-            font=ctk.CTkFont(family=self.font_family_bold, size=20),
-            fg_color="#059669",
-            hover_color="#047857",
-            height=50,
-            width=430,
-            corner_radius=10,
-            state="disabled",
-            command=self.execute_import
-        )
-        self.btn_execute.pack(side="right", padx=(0, 12))
-
         add_tooltip(btn_select_files, "กดเลือกไฟล์สแกนนิ้ว (.csv, .xlsx, .txt) โดยสามารถกด Ctrl หรือ Shift เพื่อเลือกหลายไฟล์พร้อมกัน")
-        add_tooltip(self.btn_execute, "บันทึกเวลาสแกนดิบทั้งหมดลงช่อง E ของชีทรายวันที่ตรงกันในไฟล์ STAFF TIME ทันที")
-        add_tooltip(btn_browse_target, "เลือกแฟ้มหลัก STAFF TIME (.xlsx) ที่ต้องการนำเวลาเข้าไปบันทึก")
+        add_tooltip(self.btn_execute, "สำรองไฟล์ต้นฉบับลงโฟลเดอร์ Backup_STAFF_TIME แล้วบันทึกเวลาสแกนดิบทั้งหมดลงช่อง E ของชีทรายวัน")
+        add_tooltip(btn_browse_target, "เลือกแฟ้มหลัก STAFF TIME (.xlsx/.xlsm) ที่ต้องการนำเวลาเข้าไปบันทึก")
         add_tooltip(btn_clear_files, "ล้างรายการไฟล์สแกนนิ้วทั้งหมดที่เลือกไว้")
         add_tooltip(btn_close, "ปิดหน้าต่างนำเข้าเวลาสแกนนิ้ว")
 
@@ -5949,30 +7131,32 @@ class FingerprintImportDialog(ctk.CTkToplevel):
 
         scans_count = sum(1 for r in self.all_records if r.get('time'))
         confirm = messagebox.askyesno(
-            "ยืนยันการกรอกเวลาสแกนนิ้ว (บันทึกทับอัตโนมัติ)",
+            "ยืนยันการกรอกเวลาสแกนนิ้ว (สำรองอัตโนมัติก่อนบันทึก)",
             f"ระบบจะนำเวลาสแกนนิ้วจำนวน {scans_count:,} รายการ (จาก {len(self.selected_files)} ไฟล์ รวม {len(self.dates_dict)} วัน)\n"
-            f"ไปกรอกลงในช่อง E ของชีทรายวัน และบันทึกทับไฟล์เดิมทันที:\n\n"
-            f"📁 {os.path.basename(self.main_file)}\n\n"
+            f"ไปกรอกลงในช่อง E ของชีทรายวัน:\n\n"
+            f"📁 {os.path.basename(self.main_file)}\n"
+            f"💾 ระบบจะสำรองไฟล์ต้นฉบับไว้ในโฟลเดอร์ Backup_STAFF_TIME และตรวจความสมบูรณ์ไฟล์ก่อนบันทึกทับ\n\n"
             f"ต้องการเริ่มดำเนินการทันทีหรือไม่?",
             parent=self
         )
         if not confirm:
             return
 
-        self.btn_execute.configure(state="disabled", text="⏳ กำลังกรอกข้อมูลลง Excel...")
+        self.btn_execute.configure(state="disabled", text="⏳ กำลังสำรองและกรอกข้อมูลลง Excel...")
         self.update_idletasks()
 
         res = inject_fingerprint_scans_to_workbook(self.main_file, self.all_records, self.col_config)
 
-        self.btn_execute.configure(state="normal", text="🚀 เริ่มกรอกเวลาลงไฟล์ STAFF TIME (บันทึกทับอัตโนมัติ)")
+        self.btn_execute.configure(state="normal", text="🚀 เริ่มกรอกเวลาลงไฟล์ STAFF TIME (สำรอง + บันทึกอัตโนมัติ)")
 
         if res.get('success'):
+            bak_info = f"\n• สำรองต้นฉบับไว้ที่: Backup_STAFF_TIME\\{os.path.basename(res['backup_file'])}" if res.get('backup_file') else ""
             msg = (
                 f"🎉 บันทึกเวลาสแกนนิ้วลงไฟล์ STAFF TIME เรียบร้อยแล้ว!\n\n"
                 f"• จำนวนรายการที่อัปเดต: {res['updated_count']:,} รายการ\n"
                 f"• จำนวนชีทที่อัปเดต: {res['sheets_updated']:,} ชีท\n"
                 f"• วันที่ครอบคลุม: {res['dates_processed']:,} วัน\n"
-                f"• บันทึกลงไฟล์เดิม: {os.path.basename(self.main_file)}\n\n"
+                f"• บันทึกลงไฟล์: {os.path.basename(self.main_file)}{bak_info}\n\n"
                 f"ระบบพร้อมให้ท่านทำการ Pre-Check หรือเริ่มประมวลผลต่อได้ทันทีครับ"
             )
             messagebox.showinfo("ดำเนินการสำเร็จ", msg, parent=self)
@@ -5992,11 +7176,14 @@ class FingerprintImportDialog(ctk.CTkToplevel):
 # -------------------------------------------------------------
 
 class UpdateDialog(ctk.CTkToplevel):
-    def __init__(self, parent, current_version=APP_VERSION, gdrive_source=DEFAULT_GDRIVE_SOURCE, icon_path=None, on_source_save=None):
+    def __init__(self, parent, current_version=APP_VERSION, gdrive_source=DEFAULT_GDRIVE_SOURCE,
+                 github_repo=DEFAULT_GITHUB_REPO, update_channel="auto", icon_path=None, on_source_save=None):
         super().__init__(parent)
         self.parent = parent
         self.current_version = current_version
         self.gdrive_source = gdrive_source or DEFAULT_GDRIVE_SOURCE
+        self.github_repo = github_repo or DEFAULT_GITHUB_REPO
+        self.update_channel = (update_channel or "auto").lower()
         self.icon_path = icon_path
         self.on_source_save = on_source_save
         self.font_family = DEFAULT_UI_FONT
@@ -6005,9 +7192,9 @@ class UpdateDialog(ctk.CTkToplevel):
         self.is_downloading = False
         self.is_cancelled = False
 
-        self.title("ระบบตรวจสอบและอัปเดตโปรแกรมผ่าน Google Drive (Auto-Updater)")
-        center_window(self, 780, 730, parent)
-        self.minsize(720, 620)
+        self.title("ระบบตรวจสอบและอัปเดตโปรแกรม (GitHub + Google Drive Auto-Updater)")
+        center_window(self, 800, 770, parent)
+        set_adaptive_minsize(self, 680, 520, parent)
 
         if icon_path and os.path.exists(icon_path):
             try:
@@ -6045,7 +7232,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
         lbl_t = ctk.CTkLabel(
             header,
-            text="ระบบอัปเดตโปรแกรมอัตโนมัติผ่าน Google Drive (Live Auto-Updater)",
+            text="ระบบอัปเดตโปรแกรมอัตโนมัติ 2 ช่องทาง (GitHub + Google Drive)",
             font=ctk.CTkFont(family=self.font_family, size=20, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY
         )
@@ -6053,7 +7240,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
         lbl_sub = ctk.CTkLabel(
             header,
-            text="ตรวจสอบและดาวน์โหลดเวอร์ชันใหม่ล่าสุดจาก Google Drive (รองรับลิงก์โฟลเดอร์, version.json และไฟล์ติดตั้งโดยตรง)",
+            text="รองรับทั้ง GitHub Releases และ Google Drive พร้อมสลับช่องทางสำรองอัตโนมัติหากอีกฝั่งเข้าไม่ได้",
             font=ctk.CTkFont(family=self.font_family, size=13),
             text_color=COLOR_TEXT_SECONDARY
         )
@@ -6063,20 +7250,20 @@ class UpdateDialog(ctk.CTkToplevel):
         scroll.pack(fill="both", expand=True, padx=16, pady=10)
 
         # -------------------------------------------------------------
-        # CARD 1: ข้อมูลเวอร์ชันและแหล่งอัปเดต Google Drive
+        # CARD 1: ข้อมูลเวอร์ชันและแหล่งอัปเดต (GitHub + Google Drive)
         # -------------------------------------------------------------
         c1 = ctk.CTkFrame(scroll, fg_color="#ffffff", corner_radius=10, border_width=1, border_color="#cbd5e1")
         c1.pack(fill="x", pady=(0, 12))
 
         lbl_c1_t = ctk.CTkLabel(
             c1,
-            text="ข้อมูลเวอร์ชันและแหล่งดาวน์โหลด (Google Drive Update Source)",
+            text="ข้อมูลเวอร์ชันและช่องทางดาวน์โหลด (Update Channels)",
             font=ctk.CTkFont(family=self.font_family, size=15, weight="bold"),
             text_color="#1e293b"
         )
         lbl_c1_t.pack(anchor="w", padx=16, pady=(12, 6))
 
-        # แถวเวอร์ชันปัจจุบัน
+        # แถวเวอร์ชันปัจจุบัน + ตัวเลือกช่องทางอัปเดต
         row_ver = ctk.CTkFrame(c1, fg_color="transparent")
         row_ver.pack(fill="x", padx=16, pady=3)
         lbl_v1 = ctk.CTkLabel(row_ver, text="เวอร์ชันปัจจุบันในเครื่อง:", font=ctk.CTkFont(family=self.font_family, size=13), text_color="#475569")
@@ -6091,14 +7278,46 @@ class UpdateDialog(ctk.CTkToplevel):
         )
         badge_v1.pack(side="left", padx=8)
 
+        self._channel_disp_map = {
+            "🔄 อัตโนมัติ (ทั้ง 2 ทาง)": "auto",
+            "🐙 GitHub": "github",
+            "☁️ Google Drive": "gdrive",
+        }
+        self._channel_code_map = {v: k for k, v in self._channel_disp_map.items()}
+        self.channel_seg = ctk.CTkSegmentedButton(
+            row_ver,
+            values=list(self._channel_disp_map.keys()),
+            font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
+            command=self._on_channel_changed
+        )
+        self.channel_seg.set(self._channel_code_map.get(self.update_channel, "🔄 อัตโนมัติ (ทั้ง 2 ทาง)"))
+        self.channel_seg.pack(side="right")
+
+        # แถว GitHub Repository
+        row_gh = ctk.CTkFrame(c1, fg_color="transparent")
+        row_gh.pack(fill="x", padx=16, pady=(6, 3))
+        lbl_gh = ctk.CTkLabel(row_gh, text="GitHub Repo:", width=100, anchor="w", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#334155")
+        lbl_gh.pack(side="left")
+        self.txt_github = ctk.CTkEntry(
+            row_gh,
+            height=32,
+            fg_color="#f8fafc",
+            text_color="#0f172a",
+            border_color="#cbd5e1",
+            placeholder_text="เช่น OHM282/LeaveAutomation-CNT หรือลิงก์ GitHub...",
+            font=ctk.CTkFont(family=self.font_family, size=13)
+        )
+        self.txt_github.insert(0, self.github_repo)
+        self.txt_github.pack(side="left", fill="x", expand=True, padx=8)
+
         # แถว Google Drive URL / Folder ID
         row_repo = ctk.CTkFrame(c1, fg_color="transparent")
-        row_repo.pack(fill="x", padx=16, pady=6)
-        lbl_rp = ctk.CTkLabel(row_repo, text="Google Drive:", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#334155")
+        row_repo.pack(fill="x", padx=16, pady=3)
+        lbl_rp = ctk.CTkLabel(row_repo, text="Google Drive:", width=100, anchor="w", font=ctk.CTkFont(family=self.font_family, size=13, weight="bold"), text_color="#334155")
         lbl_rp.pack(side="left")
         self.txt_source = ctk.CTkEntry(
             row_repo,
-            height=34,
+            height=32,
             fg_color="#f8fafc",
             text_color="#0f172a",
             border_color="#cbd5e1",
@@ -6116,7 +7335,7 @@ class UpdateDialog(ctk.CTkToplevel):
             hover_color="#0369a1",
             text_color="#ffffff",
             width=130,
-            height=34,
+            height=32,
             corner_radius=6,
             command=self.on_save_source_clicked
         )
@@ -6270,33 +7489,59 @@ class UpdateDialog(ctk.CTkToplevel):
         )
         self.btn_close.pack(side="left", padx=6)
 
+    def _on_channel_changed(self, disp_val):
+        self.update_channel = self._channel_disp_map.get(disp_val, "auto")
+        if self.on_source_save:
+            self.on_source_save(
+                self.txt_source.get().strip() or self.gdrive_source,
+                github_repo=self.txt_github.get().strip() or self.github_repo,
+                update_channel=self.update_channel
+            )
+        self.start_check_update()
+
     def on_save_source_clicked(self):
         new_src = self.txt_source.get().strip()
-        parsed = parse_gdrive_source(new_src)
-        if parsed['kind'] == 'invalid':
+        new_gh = self.txt_github.get().strip()
+        if new_src and parse_gdrive_source(new_src)['kind'] == 'invalid':
             messagebox.showwarning(
                 "แจ้งเตือน",
                 "กรุณาระบุลิงก์หรือ ID ของ Google Drive ให้ถูกต้อง\n"
                 "เช่น https://drive.google.com/drive/folders/1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8"
             )
             return
-        self.gdrive_source = new_src
+        if new_gh and not parse_github_repo(new_gh):
+            messagebox.showwarning(
+                "แจ้งเตือน",
+                "กรุณาระบุชื่อ GitHub Repository ในรูปแบบ 'owner/repo'\n"
+                "เช่น OHM282/LeaveAutomation-CNT"
+            )
+            return
+        self.gdrive_source = new_src or DEFAULT_GDRIVE_SOURCE
+        self.github_repo = parse_github_repo(new_gh) or DEFAULT_GITHUB_REPO
         if self.on_source_save:
-            self.on_source_save(new_src)
+            self.on_source_save(self.gdrive_source, github_repo=self.github_repo, update_channel=self.update_channel)
         self.start_check_update()
 
     def start_check_update(self):
         src = self.txt_source.get().strip() or self.gdrive_source
-        self.lbl_status.configure(text="⏳ กำลังตรวจสอบข้อมูลเวอร์ชันล่าสุดจาก Google Drive...", text_color="#0284c7")
+        gh_repo = self.txt_github.get().strip() or self.github_repo
+        ch = self.update_channel
+        ch_desc = "ทั้ง GitHub และ Google Drive" if ch == "auto" else ("GitHub" if ch == "github" else "Google Drive")
+        self.lbl_status.configure(text=f"⏳ กำลังตรวจสอบเวอร์ชันล่าสุดจาก {ch_desc}...", text_color="#0284c7")
         self.btn_download.configure(state="disabled")
         self.btn_check.configure(state="disabled")
         self.txt_changelog.configure(state="normal")
         self.txt_changelog.delete("1.0", "end")
-        self.txt_changelog.insert("1.0", "กำลังดึงข้อมูลอัปเดตจาก Google Drive...")
+        self.txt_changelog.insert("1.0", f"กำลังดึงข้อมูลอัปเดตจาก {ch_desc}...")
         self.txt_changelog.configure(state="disabled")
 
         def _worker():
-            res = check_gdrive_update(src, self.current_version)
+            res = check_dual_source_update(
+                self.current_version,
+                github_repo=gh_repo,
+                gdrive_source=src,
+                preferred_channel=ch
+            )
             self._safe_after(lambda: self._on_check_completed(res))
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -6342,9 +7587,14 @@ class UpdateDialog(ctk.CTkToplevel):
         size_bytes = res.get("asset_size", 0)
         size_str = f"{size_bytes / (1024*1024):.1f} MB" if size_bytes > 0 else "ไม่ระบุ"
         asset_name = res.get("asset_name", "")
+        ch_label = res.get("channel_label") or ("GitHub" if res.get("channel") == "github" else "Google Drive")
+        dual_note = res.get("dual_note", "")
 
-        self.lbl_release_title.configure(text=f"เวอร์ชัน {tag}: {name}")
-        self.lbl_release_meta.configure(text=f"เผยแพร่เมื่อ: {pub}  |  ไฟล์: {asset_name or 'ไม่พบไฟล์'} ({size_str})")
+        self.lbl_release_title.configure(text=f"เวอร์ชัน {tag}: {name}  [{ch_label}]")
+        meta_text = f"ช่องทาง: {ch_label}  |  เผยแพร่: {pub}  |  ไฟล์: {asset_name or 'ไม่พบไฟล์'} ({size_str})"
+        if dual_note:
+            meta_text += f"  •  {dual_note}"
+        self.lbl_release_meta.configure(text=meta_text)
 
         self.txt_changelog.configure(state="normal")
         self.txt_changelog.delete("1.0", "end")
@@ -6352,31 +7602,31 @@ class UpdateDialog(ctk.CTkToplevel):
         self.txt_changelog.configure(state="disabled")
 
         if res.get("version_unknown") and res.get("asset_url"):
-            self.lbl_status.configure(text=f"📦 พบไฟล์ล่าสุดบน Google Drive ({asset_name}) พร้อมดาวน์โหลดและติดตั้ง", text_color="#059669")
+            self.lbl_status.configure(text=f"📦 พบไฟล์ล่าสุดทาง {ch_label} ({asset_name}) พร้อมดาวน์โหลดและติดตั้ง", text_color="#059669")
             self.btn_download.configure(
-                text="⚡ ดาวน์โหลด & อัปเดตจาก Drive ทันที",
+                text=f"⚡ ดาวน์โหลด & อัปเดตจาก {ch_label} ทันที",
                 state="normal",
                 fg_color="#16a34a",
                 hover_color="#15803d"
             )
         elif res.get("update_available"):
-            self.lbl_status.configure(text=f"ตรวจพบเวอร์ชันใหม่ {tag} บน Google Drive (พร้อมให้อัปเดต)", text_color="#059669")
+            self.lbl_status.configure(text=f"ตรวจพบเวอร์ชันใหม่ {tag} ทาง {ch_label} (พร้อมให้อัปเดต)", text_color="#059669")
             if res.get("asset_url"):
                 self.btn_download.configure(
-                    text=f"⚡ ดาวน์โหลด & อัปเดตเป็น {tag} ทันที",
+                    text=f"⚡ ดาวน์โหลด & อัปเดตเป็น {tag} ({ch_label})",
                     state="normal",
                     fg_color="#16a34a",
                     hover_color="#15803d"
                 )
             else:
-                self.lbl_status.configure(text=f"⚠️ พบเวอร์ชันใหม่ {tag} แต่ยังไม่มีไฟล์ .exe/.zip ในโฟลเดอร์ Drive", text_color="#eab308")
+                self.lbl_status.configure(text=f"⚠️ พบเวอร์ชันใหม่ {tag} ทาง {ch_label} แต่ยังไม่มีไฟล์ .exe/.zip", text_color="#eab308")
                 self.btn_download.configure(state="disabled")
         else:
             if not res.get("asset_url"):
                 self.lbl_status.configure(text=f"ℹ️ {name}", text_color="#0284c7")
                 self.btn_download.configure(state="disabled")
             else:
-                self.lbl_status.configure(text=f"✅ ท่านกำลังใช้งานเวอร์ชันล่าสุดแล้ว ({self.current_version})", text_color="#0284c7")
+                self.lbl_status.configure(text=f"✅ ท่านกำลังใช้งานเวอร์ชันล่าสุดแล้ว ({self.current_version}) [{ch_label}]", text_color="#0284c7")
                 self.btn_download.configure(
                     text=f"ดาวน์โหลดและติดตั้งเวอร์ชัน {tag} ซ้ำ",
                     state="normal",
@@ -6518,26 +7768,30 @@ class UpdateDialog(ctk.CTkToplevel):
                 temp_download = os.path.join(exe_dir, f"{exe_name}.download.tmp")
 
             # -------------------------------------------------------------
-            # ขั้นตอนที่ 1: Download ไฟล์อัปเดตจาก Google Drive พร้อมแสดงเปอร์เซ็นต์สด
+            # ขั้นตอนที่ 1: Download ไฟล์อัปเดต (รองรับสลับช่องทางสำรองอัตโนมัติ)
             # -------------------------------------------------------------
-            def _on_dl_progress(downloaded, actual_size):
-                frac = (downloaded / actual_size) if actual_size > 0 else 0.5
-                mb_d = downloaded / (1024 * 1024)
-                mb_t = actual_size / (1024 * 1024) if actual_size > 0 else 0
-                percent = int(frac * 100) if actual_size > 0 else 50
+            active_channel = (self.release_data or {}).get("channel_label") or "เซิร์ฟเวอร์"
 
-                def _up(p=percent, d=mb_d, t=mb_t, fr=frac):
-                    self.prog_bar.set(min(max(fr, 0.0), 1.0))
-                    t_str = f" / {t:.1f} MB ({p}%)" if t > 0 else " MB"
-                    self.lbl_progress.configure(
-                        text=f"📥 [ขั้นตอน 1/6] กำลังดาวน์โหลดจาก Google Drive: {d:.1f}{t_str}"
-                    )
-                self._safe_after(_up)
+            def _make_progress_cb(ch_lbl):
+                def _on_dl_progress(downloaded, actual_size):
+                    frac = (downloaded / actual_size) if actual_size > 0 else 0.5
+                    mb_d = downloaded / (1024 * 1024)
+                    mb_t = actual_size / (1024 * 1024) if actual_size > 0 else 0
+                    percent = int(frac * 100) if actual_size > 0 else 50
 
-            dl_ok, dl_msg = download_gdrive_file_with_progress(
+                    def _up(p=percent, d=mb_d, t=mb_t, fr=frac, lbl=ch_lbl):
+                        self.prog_bar.set(min(max(fr, 0.0), 1.0))
+                        t_str = f" / {t:.1f} MB ({p}%)" if t > 0 else " MB"
+                        self.lbl_progress.configure(
+                            text=f"📥 [ขั้นตอน 1/6] กำลังดาวน์โหลดจาก {lbl}: {d:.1f}{t_str}"
+                        )
+                    self._safe_after(_up)
+                return _on_dl_progress
+
+            dl_ok, dl_msg = download_update_file_with_progress(
                 asset_url,
                 temp_download,
-                progress_cb=_on_dl_progress,
+                progress_cb=_make_progress_cb(active_channel),
                 cancel_check=lambda: self.is_cancelled,
                 expected_size=total_size,
                 expected_sha256=expected_sha256
@@ -6545,7 +7799,31 @@ class UpdateDialog(ctk.CTkToplevel):
             if not dl_ok:
                 if self.is_cancelled:
                     return
-                raise Exception(dl_msg)
+                fb = (self.release_data or {}).get("fallback")
+                if fb and fb.get("asset_url") and not is_newer_version(
+                    (self.release_data or {}).get("version", ""), fb.get("version", "")
+                ):
+                    fb_lbl = fb.get("channel_label") or "ช่องทางสำรอง"
+                    fb_asset = fb.get("asset_name") or asset_name
+                    fb_zip = fb_asset.lower().endswith(".zip")
+                    if fb_zip != is_zip:
+                        temp_download = os.path.join(exe_dir, "temp_update_download.zip" if fb_zip else f"{exe_name}.download.tmp")
+                        is_zip = fb_zip
+                    self._safe_after(lambda lbl=fb_lbl: self.lbl_progress.configure(
+                        text=f"🔄 ดาวน์โหลดจาก {active_channel} ไม่สำเร็จ กำลังสลับไป {lbl} อัตโนมัติ..."
+                    ))
+                    dl_ok, dl_msg = download_update_file_with_progress(
+                        fb["asset_url"],
+                        temp_download,
+                        progress_cb=_make_progress_cb(fb_lbl),
+                        cancel_check=lambda: self.is_cancelled,
+                        expected_size=fb.get("asset_size", 0),
+                        expected_sha256=fb.get("sha256", "")
+                    )
+                if not dl_ok:
+                    if self.is_cancelled:
+                        return
+                    raise Exception(dl_msg)
 
             # -------------------------------------------------------------
             # ขั้นตอนที่ 2: ตรวจสอบความสมบูรณ์ของไฟล์ (Integrity Check)
@@ -6660,8 +7938,8 @@ class ModernCustomTkinterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("CNT LEAVE AUTOMATION - บริษัท คริสเตียนีและนีลเส็น (ไทย) จำกัด (มหาชน) [BY WERAWAT THAMRONGDULLAPARK]")
-        self.root.geometry("1360x880")
-        self.root.minsize(1120, 700)
+        center_window(self.root, 1360, 880)
+        set_adaptive_minsize(self.root, 960, 620)
         
         self.font_family = DEFAULT_UI_FONT
         self.font_family_bold = DEFAULT_UI_FONT_BOLD
@@ -6728,6 +8006,8 @@ class ModernCustomTkinterApp:
 
                 
         self.gdrive_source = DEFAULT_GDRIVE_SOURCE
+        self.github_repo = DEFAULT_GITHUB_REPO
+        self.update_channel = "auto"
         self.skip_anomaly_sunday = True
         self.skip_anomaly_holiday = True
         self.setup_ui()
@@ -7343,7 +8623,7 @@ class ModernCustomTkinterApp:
 
         rules_list = [
             ("🌴 กฎข้ามวันหยุด", self.color_emerald, "ลาต่อเนื่องตรงกับวันอาทิตย์/วันหยุดบริษัท ไม่นับเป็นการลา (รองรับสูงสุด 90 วัน)"),
-            ("⏰ เวลาเข้างาน 07:30", self.color_primary, "มีใบแจ้งเวลาช่วงเช้า (04:00 - 11:30 น.) บันทึกเวลาเข้างานเป็น 07:30 น. อัตโนมัติ"),
+            ("⏰ เวลาเข้า-ออกงาน", self.color_primary, "เข้า (04:01-11:30 น.) ลง 07:30 | เลิกดึกหลังเที่ยงคืน-04:00 น. ปัดลง 30 นาที"),
             ("📝 หมายเหตุช่อง G", ("#D97706", "#F59E0B"), "ระบบเติมคำว่า 'มีใบแจ้งฯ' ลงในช่องประเภทลาให้อัตโนมัติ เพื่อให้ผู้ดูแลตรวจสอบได้ง่าย")
         ]
 
@@ -7654,16 +8934,26 @@ class ModernCustomTkinterApp:
             entry_w.bind("<KeyRelease>", lambda e: self.save_current_settings())
             entry_w.bind("<FocusOut>", lambda e: self.save_current_settings())
 
-        # Google Drive Auto-Update Setting Box (แทนที่ GitHub ที่ถูกบล็อก)
+        # Dual-Channel Auto-Update Setting Box (GitHub + Google Drive)
         repo_bar = ctk.CTkFrame(self.frame_cols_body, fg_color=self.color_subtle_surface, corner_radius=8, border_width=1, border_color=self.color_border)
         repo_bar.pack(fill="x", padx=6, pady=(4, 6))
-        lbl_repo = ctk.CTkLabel(repo_bar, text="Google Drive:", font=self.font_util, text_color=self.color_text_primary)
-        lbl_repo.pack(side="left", padx=(8, 4), pady=2)
-        self.entry_gdrive_source = ctk.CTkEntry(repo_bar, font=self.font_sm, height=32, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
+        row_gh_set = ctk.CTkFrame(repo_bar, fg_color="transparent")
+        row_gh_set.pack(fill="x", padx=6, pady=(4, 2))
+        lbl_gh_repo = ctk.CTkLabel(row_gh_set, text="GitHub:", width=88, anchor="w", font=self.font_util, text_color=self.color_text_primary)
+        lbl_gh_repo.pack(side="left", padx=(2, 4))
+        self.entry_github_repo = ctk.CTkEntry(row_gh_set, font=self.font_sm, height=30, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
+        self.entry_github_repo.insert(0, self.github_repo)
+        self.entry_github_repo.pack(side="left", fill="x", expand=True, padx=4)
+
+        row_gd_set = ctk.CTkFrame(repo_bar, fg_color="transparent")
+        row_gd_set.pack(fill="x", padx=6, pady=(2, 4))
+        lbl_repo = ctk.CTkLabel(row_gd_set, text="Google Drive:", width=88, anchor="w", font=self.font_util, text_color=self.color_text_primary)
+        lbl_repo.pack(side="left", padx=(2, 4))
+        self.entry_gdrive_source = ctk.CTkEntry(row_gd_set, font=self.font_sm, height=30, corner_radius=6, border_width=1, border_color=self.color_border, fg_color=self.color_card_bg, text_color=self.color_text_primary)
         self.entry_gdrive_source.insert(0, self.gdrive_source)
-        self.entry_gdrive_source.pack(side="left", fill="x", expand=True, padx=4, pady=2)
-        btn_save_repo = ctk.CTkButton(repo_bar, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=32, width=58, corner_radius=6, command=self.save_gdrive_source_from_entry)
-        btn_save_repo.pack(side="left", padx=(0, 6), pady=2)
+        self.entry_gdrive_source.pack(side="left", fill="x", expand=True, padx=4)
+        btn_save_repo = ctk.CTkButton(row_gd_set, text="บันทึก", font=self.font_sm, fg_color=self.color_primary, hover_color=self.color_primary_hover, text_color="#FFFFFF", height=30, width=58, corner_radius=6, command=self.save_gdrive_source_from_entry)
+        btn_save_repo.pack(side="left", padx=(0, 2))
 
         # ACTION CENTER BENTO (ศูนย์ปฏิบัติการหลักแบบโมเดิร์นเบนโตะ ขนาดตัวหนังสือใหญ่เดิม)
         self.card_actions = ctk.CTkFrame(
@@ -8370,6 +9660,14 @@ class ModernCustomTkinterApp:
             self.entry_gdrive_source.delete(0, 'end')
             self.entry_gdrive_source.insert(0, self.gdrive_source)
 
+        self.github_repo = settings.get("github_repo") or DEFAULT_GITHUB_REPO
+        if hasattr(self, "entry_github_repo"):
+            self.entry_github_repo.delete(0, 'end')
+            self.entry_github_repo.insert(0, self.github_repo)
+
+        ch_val = str(settings.get("update_channel", "auto")).lower()
+        self.update_channel = ch_val if ch_val in ("auto", "github", "gdrive") else "auto"
+
         self.skip_anomaly_sunday = bool(settings.get("skip_anomaly_sunday", True))
         self.skip_anomaly_holiday = bool(settings.get("skip_anomaly_holiday", True))
 
@@ -8382,12 +9680,20 @@ class ModernCustomTkinterApp:
             if val:
                 src_val = val
                 self.gdrive_source = src_val
+        gh_val = getattr(self, "github_repo", DEFAULT_GITHUB_REPO)
+        if hasattr(self, "entry_github_repo"):
+            val_gh = self.entry_github_repo.get().strip()
+            if val_gh:
+                gh_val = val_gh
+                self.github_repo = gh_val
         data = {
             "main_file": self.txt_main.get().strip() if hasattr(self, 'txt_main') else "",
             "appr_file": self.txt_appr.get().strip() if hasattr(self, 'txt_appr') else "",
             "att_file": self.txt_att.get().strip() if hasattr(self, 'txt_att') else "",
             "save_mode": self.save_mode_var.get() if hasattr(self, 'save_mode_var') else "new_file",
             "gdrive_source": src_val,
+            "github_repo": gh_val,
+            "update_channel": getattr(self, "update_channel", "auto"),
             "skip_anomaly_sunday": getattr(self, "skip_anomaly_sunday", True),
             "skip_anomaly_holiday": getattr(self, "skip_anomaly_holiday", True),
             "col_config": self.get_column_config(),
@@ -8594,18 +9900,27 @@ class ModernCustomTkinterApp:
             self.root,
             current_version=APP_VERSION,
             gdrive_source=self.gdrive_source,
+            github_repo=self.github_repo,
+            update_channel=self.update_channel,
             icon_path=self.icon_path,
             on_source_save=self.on_updater_source_saved
         )
 
-    def on_updater_source_saved(self, new_src):
-        self.gdrive_source = new_src
+    def on_updater_source_saved(self, new_src, github_repo=None, update_channel=None):
+        self.gdrive_source = new_src or DEFAULT_GDRIVE_SOURCE
+        if github_repo:
+            self.github_repo = github_repo
+        if update_channel in ("auto", "github", "gdrive"):
+            self.update_channel = update_channel
         if hasattr(self, "entry_gdrive_source"):
             self.entry_gdrive_source.delete(0, 'end')
-            self.entry_gdrive_source.insert(0, new_src)
+            self.entry_gdrive_source.insert(0, self.gdrive_source)
+        if hasattr(self, "entry_github_repo"):
+            self.entry_github_repo.delete(0, 'end')
+            self.entry_github_repo.insert(0, self.github_repo)
         self.save_current_settings()
-        self.log(f"บันทึกลิงก์อัปเดต Google Drive: {new_src}")
-        self.show_toast("บันทึกลิงก์ Google Drive เรียบร้อย", "success")
+        self.log(f"บันทึกช่องทางอัปเดต ({self.update_channel}): GitHub={self.github_repo} | Drive={self.gdrive_source}")
+        self.show_toast("บันทึกแหล่งอัปเดตเรียบร้อย", "success")
         self.start_silent_update_check()
 
     def save_gdrive_source_from_entry(self):
@@ -8615,9 +9930,16 @@ class ModernCustomTkinterApp:
             self.entry_gdrive_source.delete(0, 'end')
             self.entry_gdrive_source.insert(0, new_src)
         self.gdrive_source = new_src
+        if hasattr(self, "entry_github_repo"):
+            new_gh = self.entry_github_repo.get().strip()
+            if not new_gh:
+                new_gh = DEFAULT_GITHUB_REPO
+                self.entry_github_repo.delete(0, 'end')
+                self.entry_github_repo.insert(0, new_gh)
+            self.github_repo = new_gh
         self.save_current_settings()
-        self.log(f"บันทึกลิงก์อัปเดต Google Drive เรียบร้อย: {new_src}")
-        self.show_toast("บันทึกลิงก์ Google Drive เรียบร้อย", "success")
+        self.log(f"บันทึกแหล่งอัปเดต: GitHub={self.github_repo} | Drive={self.gdrive_source}")
+        self.show_toast("บันทึกแหล่งอัปเดตเรียบร้อย", "success")
         self.start_silent_update_check()
 
     def start_silent_update_check(self):
@@ -8625,7 +9947,12 @@ class ModernCustomTkinterApp:
 
     def _worker_silent_check(self):
         try:
-            res = check_gdrive_update(self.gdrive_source, APP_VERSION)
+            res = check_dual_source_update(
+                APP_VERSION,
+                github_repo=self.github_repo,
+                gdrive_source=self.gdrive_source,
+                preferred_channel=self.update_channel
+            )
             if res and res.get("success") and res.get("update_available") and not res.get("version_unknown"):
                 tag = res.get("tag_name", "")
                 def _update_ui():

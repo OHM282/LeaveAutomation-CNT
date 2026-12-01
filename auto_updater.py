@@ -36,6 +36,7 @@ logger = logging.getLogger("AutoUpdater")
 
 DEFAULT_GDRIVE_FOLDER_ID = "1EmeLDa8UQrkTeTBcy9X4FwE6IvhcSwq8"
 DEFAULT_GDRIVE_SOURCE = f"https://drive.google.com/drive/folders/{DEFAULT_GDRIVE_FOLDER_ID}"
+DEFAULT_GITHUB_REPO = "OHM282/LeaveAutomation-CNT"
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -1119,3 +1120,239 @@ def generate_version_manifest(binary_path, version, changelog="", file_id="", pu
         with open(output_json_path, "w", encoding="utf-8") as f:
             json.dump(manifest, f, ensure_ascii=False, indent=2)
     return manifest
+
+
+# -------------------------------------------------------------
+# GitHub Releases + Dual-Source Auto-Updater Engine
+# -------------------------------------------------------------
+
+def parse_github_repo(source):
+    """
+    แปลงค่า GitHub Repo / URL (เช่น 'OHM282/LeaveAutomation-CNT' หรือ 'https://github.com/OHM282/LeaveAutomation-CNT')
+    ให้เป็นรูปแบบ 'owner/repo' หากไม่ถูกต้องคืนค่า ''
+    """
+    s = str(source or "").strip()
+    if not s:
+        return ""
+    m_url = re.match(r'^https?://(?:www\.)?github\.com/([^/\s]+)/([^/\s?#]+)', s, re.I)
+    if m_url:
+        owner = m_url.group(1).strip()
+        repo = re.sub(r'\.git$', '', m_url.group(2).strip(), flags=re.I)
+        return f"{owner}/{repo}" if owner and repo else ""
+    m_slug = re.match(r'^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$', s)
+    if m_slug:
+        return f"{m_slug.group(1)}/{m_slug.group(2)}"
+    return ""
+
+
+def _pick_best_github_asset(assets):
+    """เลือกไฟล์ติดตั้งที่ดีที่สุดจาก GitHub Release assets (.zip ก่อน .exe)"""
+    candidates = []
+    for a in (assets or []):
+        name = str(a.get("name") or "").strip()
+        low = name.lower()
+        if low.endswith((".zip", ".exe")):
+            candidates.append(a)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda a: (
+        0 if "leaveautomation" in str(a.get("name") or "").lower() else 1,
+        0 if str(a.get("name") or "").lower().endswith(".zip") else 1,
+    ))
+    return candidates[0]
+
+
+def check_github_update(github_repo, current_version, timeout=12):
+    """ตรวจสอบเวอร์ชันล่าสุดจาก GitHub Releases API (เช่น OHM282/LeaveAutomation-CNT)"""
+    repo = parse_github_repo(github_repo)
+    if not repo:
+        return {
+            'success': False,
+            'channel': 'github',
+            'error_code': 'invalid_repo',
+            'error_msg': "รูปแบบ GitHub Repository ไม่ถูกต้อง (ตัวอย่าง: OHM282/LeaveAutomation-CNT)"
+        }
+
+    try:
+        sess = _ensure_requests()
+    except Exception as e:
+        return {'success': False, 'channel': 'github', 'error_code': 'missing_dep', 'error_msg': str(e)}
+
+    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+    try:
+        r = sess.get(
+            api_url,
+            headers={"Accept": "application/vnd.github.v3+json"},
+            timeout=timeout
+        )
+        if r.status_code == 404:
+            return {
+                'success': False,
+                'channel': 'github',
+                'error_code': 'not_found',
+                'error_msg': f"ไม่พบ Release บน GitHub ({repo})"
+            }
+        if r.status_code in (403, 429):
+            return {
+                'success': False,
+                'channel': 'github',
+                'error_code': 'rate_limit',
+                'error_msg': "GitHub API เกินโควต้าชั่วคราว (Rate Limit)"
+            }
+        r.raise_for_status()
+        data = r.json()
+    except Exception as e:
+        return {
+            'success': False,
+            'channel': 'github',
+            'error_code': 'network_error',
+            'error_msg': f"ไม่สามารถเชื่อมต่อ GitHub ได้: {str(e)}"
+        }
+
+    tag_name = str(data.get("tag_name") or "").strip()
+    ver_str = tag_name.lstrip("vV").strip()
+    release_name = str(data.get("name") or tag_name or f"Release {repo}").strip()
+    published_at = str(data.get("published_at") or "").strip()
+    body = str(data.get("body") or "").strip()
+
+    best_asset = _pick_best_github_asset(data.get("assets") or [])
+    asset_url = str(best_asset.get("browser_download_url") or "") if best_asset else ""
+    asset_name = str(best_asset.get("name") or "") if best_asset else ""
+    asset_size = int(best_asset.get("size") or 0) if best_asset else 0
+
+    sha256_hex = ""
+    if best_asset:
+        digest = str(best_asset.get("digest") or "").strip()
+        if digest.lower().startswith("sha256:"):
+            sha256_hex = digest.split(":", 1)[1].strip().lower()
+
+    if not ver_str and asset_name:
+        ver_str = extract_version_from_filename(asset_name)
+    if ver_str and not tag_name:
+        tag_name = f"v{ver_str}"
+
+    if not body:
+        body = f"ตรวจพบเวอร์ชัน {tag_name or asset_name} บน GitHub ({repo})"
+
+    return {
+        'success': True,
+        'source_kind': 'github',
+        'channel': 'github',
+        'channel_label': 'GitHub',
+        'tag_name': tag_name or "ไฟล์ล่าสุดบน GitHub",
+        'version': ver_str,
+        'release_name': release_name,
+        'published_at': published_at,
+        'body': body,
+        'update_available': is_newer_version(ver_str, current_version) if ver_str else bool(asset_url),
+        'version_unknown': not bool(ver_str),
+        'asset_url': asset_url,
+        'file_id': "",
+        'asset_name': asset_name,
+        'asset_size': asset_size,
+        'sha256': sha256_hex,
+        'error_code': '',
+        'error_msg': ''
+    }
+
+
+def _extract_result_version(res):
+    """ดึงเลขเวอร์ชันที่สะอาดจากผลลัพธ์การตรวจสอบอัปเดต"""
+    if not res:
+        return ""
+    ver = str(res.get("version") or "").strip()
+    if ver:
+        return ver
+    tag = str(res.get("tag_name") or "").lstrip("vV").strip()
+    if re.match(r'^\d+(?:\.\d+)+$', tag):
+        return tag
+    return extract_version_from_filename(res.get("asset_name", ""))
+
+
+def check_dual_source_update(
+    current_version,
+    github_repo=DEFAULT_GITHUB_REPO,
+    gdrive_source=DEFAULT_GDRIVE_SOURCE,
+    preferred_channel="auto"
+):
+    """
+    ตรวจสอบอัปเดตได้ทั้ง 2 ช่องทาง (GitHub Releases และ Google Drive):
+    - preferred_channel='auto': ตรวจสอบทั้ง GitHub และ Google Drive พร้อมกัน เลือกเวอร์ชันที่ใหม่กว่า
+      (หากเวอร์ชันเท่ากัน เลือก GitHub ก่อนและแนบ Google Drive เป็น fallback อัตโนมัติ)
+    - preferred_channel='github': ตรวจสอบเฉพาะ GitHub
+    - preferred_channel='gdrive': ตรวจสอบเฉพาะ Google Drive
+    """
+    mode = str(preferred_channel or "auto").strip().lower()
+    if mode == "github":
+        res = check_github_update(github_repo, current_version)
+        res.setdefault("channel", "github")
+        res.setdefault("channel_label", "GitHub")
+        return res
+    if mode == "gdrive":
+        res = check_gdrive_update(gdrive_source, current_version)
+        res.setdefault("channel", "gdrive")
+        res.setdefault("channel_label", "Google Drive")
+        return res
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_gh = pool.submit(check_github_update, github_repo, current_version)
+        fut_gd = pool.submit(check_gdrive_update, gdrive_source, current_version)
+        res_gh = fut_gh.result()
+        res_gd = fut_gd.result()
+
+    res_gh.setdefault("channel", "github")
+    res_gh.setdefault("channel_label", "GitHub")
+    res_gd.setdefault("channel", "gdrive")
+    res_gd.setdefault("channel_label", "Google Drive")
+
+    gh_ok = bool(res_gh.get("success") and res_gh.get("asset_url"))
+    gd_ok = bool(res_gd.get("success") and res_gd.get("asset_url"))
+
+    if gh_ok and gd_ok:
+        v_gh = _extract_result_version(res_gh)
+        v_gd = _extract_result_version(res_gd)
+        if v_gd and (not v_gh or is_newer_version(v_gd, v_gh)):
+            chosen = dict(res_gd)
+            chosen['fallback'] = res_gh
+            chosen['dual_note'] = f"Google Drive มีเวอร์ชันใหม่กว่า (v{v_gd} vs GitHub v{v_gh or '?'})"
+        else:
+            chosen = dict(res_gh)
+            chosen['fallback'] = res_gd
+            if v_gh == v_gd:
+                chosen['dual_note'] = "พร้อมใช้งานทั้ง GitHub และ Google Drive"
+            else:
+                chosen['dual_note'] = f"GitHub มีเวอร์ชันใหม่กว่า (v{v_gh} vs Drive v{v_gd or '?'})"
+        return chosen
+
+    if gh_ok:
+        chosen = dict(res_gh)
+        gd_err = res_gd.get("error_msg") or "ไม่มีไฟล์อัปเดต"
+        chosen['dual_note'] = f"ใช้ GitHub (Google Drive ไม่พร้อม: {gd_err})"
+        return chosen
+
+    if gd_ok:
+        chosen = dict(res_gd)
+        gh_err = res_gh.get("error_msg") or "ไม่มีไฟล์อัปเดต"
+        chosen['dual_note'] = f"ใช้ Google Drive (GitHub ไม่พร้อม: {gh_err})"
+        return chosen
+
+    # กรณีไม่มี asset_url ทั้งคู่ แต่มีตัวใดตัวหนึ่งเชื่อมต่อสำเร็จ
+    if res_gh.get("success"):
+        return res_gh
+    if res_gd.get("success"):
+        return res_gd
+
+    return {
+        'success': False,
+        'channel': 'auto',
+        'error_code': res_gd.get('error_code') or res_gh.get('error_code') or 'network_error',
+        'error_msg': (
+            f"ไม่สามารถตรวจสอบอัปเดตจากทั้ง 2 ช่องทางได้\n"
+            f"- GitHub: {res_gh.get('error_msg', 'ไม่สำเร็จ')}\n"
+            f"- Google Drive: {res_gd.get('error_msg', 'ไม่สำเร็จ')}"
+        )
+    }
+
+
+download_update_file_with_progress = download_gdrive_file_with_progress

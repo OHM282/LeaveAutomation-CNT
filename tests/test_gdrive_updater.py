@@ -13,12 +13,16 @@ if ROOT_DIR not in sys.path:
 from auto_updater import (
     DEFAULT_GDRIVE_FOLDER_ID,
     DEFAULT_GDRIVE_SOURCE,
+    DEFAULT_GITHUB_REPO,
     parse_gdrive_source,
+    parse_github_repo,
     parse_embedded_folder_html,
     parse_drive_folder_ivd_html,
     extract_version_from_filename,
     is_newer_version,
     check_gdrive_update,
+    check_github_update,
+    check_dual_source_update,
     download_gdrive_file_with_progress,
     _parse_virus_warning_form,
     generate_version_manifest,
@@ -199,6 +203,94 @@ class TestGoogleDriveAutoUpdater(unittest.TestCase):
         finally:
             if os.path.exists(dest_path):
                 os.remove(dest_path)
+
+    def test_parse_github_repo_variants(self):
+        self.assertEqual(parse_github_repo("OHM282/LeaveAutomation-CNT"), "OHM282/LeaveAutomation-CNT")
+        self.assertEqual(parse_github_repo("https://github.com/OHM282/LeaveAutomation-CNT"), "OHM282/LeaveAutomation-CNT")
+        self.assertEqual(parse_github_repo("https://github.com/OHM282/LeaveAutomation-CNT.git"), "OHM282/LeaveAutomation-CNT")
+        self.assertEqual(parse_github_repo("https://github.com/OHM282/LeaveAutomation-CNT/releases"), "OHM282/LeaveAutomation-CNT")
+        self.assertEqual(parse_github_repo("invalid-repo"), "")
+
+    def test_check_github_update_picks_zip_asset(self):
+        r = MagicMock()
+        r.status_code = 200
+        r.json.return_value = {
+            "tag_name": "v1.5.0",
+            "name": "Release v1.5.0",
+            "published_at": "2026-11-28T08:00:00Z",
+            "body": "- Added dual updater",
+            "assets": [
+                {
+                    "name": "LeaveAutomation.exe",
+                    "size": 142000000,
+                    "browser_download_url": "https://github.com/OHM282/LeaveAutomation-CNT/releases/download/v1.5.0/LeaveAutomation.exe",
+                },
+                {
+                    "name": "LeaveAutomation.zip",
+                    "size": 141000000,
+                    "digest": "sha256:abcdef1234567890",
+                    "browser_download_url": "https://github.com/OHM282/LeaveAutomation-CNT/releases/download/v1.5.0/LeaveAutomation.zip",
+                },
+            ],
+        }
+        mock_sess = MagicMock()
+        mock_sess.get.return_value = r
+
+        with patch("auto_updater._ensure_requests", return_value=mock_sess):
+            res = check_github_update(DEFAULT_GITHUB_REPO, "1.4.9")
+
+        self.assertTrue(res["success"])
+        self.assertTrue(res["update_available"])
+        self.assertEqual(res["channel"], "github")
+        self.assertEqual(res["tag_name"], "v1.5.0")
+        self.assertEqual(res["asset_name"], "LeaveAutomation.zip")
+        self.assertEqual(res["sha256"], "abcdef1234567890")
+
+    def test_check_dual_source_update_prefers_newer_and_falls_back(self):
+        gh_145 = {
+            "success": True, "channel": "github", "channel_label": "GitHub",
+            "tag_name": "v1.4.5", "version": "1.4.5", "update_available": False,
+            "asset_url": "https://github.com/x/y/releases/download/v1.4.5/LeaveAutomation.zip",
+            "asset_name": "LeaveAutomation.zip", "asset_size": 100, "sha256": ""
+        }
+        gd_149 = {
+            "success": True, "channel": "gdrive", "channel_label": "Google Drive",
+            "tag_name": "v1.4.9", "version": "1.4.9", "update_available": True,
+            "asset_url": "gdrive:123", "asset_name": "LeaveAutomation.zip", "asset_size": 100, "sha256": ""
+        }
+        gh_149 = dict(gh_145, tag_name="v1.4.9", version="1.4.9", update_available=True)
+        gh_fail = {"success": False, "channel": "github", "error_code": "network_error", "error_msg": "blocked"}
+
+        # 1. Google Drive ใหม่กว่า GitHub -> เลือก Google Drive
+        with patch("auto_updater.check_github_update", return_value=gh_145), \
+             patch("auto_updater.check_gdrive_update", return_value=gd_149):
+            res = check_dual_source_update("1.4.8", preferred_channel="auto")
+        self.assertTrue(res["success"])
+        self.assertEqual(res["channel"], "gdrive")
+        self.assertEqual(res["tag_name"], "v1.4.9")
+        self.assertEqual(res["fallback"]["channel"], "github")
+
+        # 2. เวอร์ชันเท่ากัน -> เลือก GitHub ก่อนและแนบ Google Drive เป็น fallback
+        with patch("auto_updater.check_github_update", return_value=gh_149), \
+             patch("auto_updater.check_gdrive_update", return_value=gd_149):
+            res_eq = check_dual_source_update("1.4.8", preferred_channel="auto")
+        self.assertEqual(res_eq["channel"], "github")
+        self.assertEqual(res_eq["fallback"]["channel"], "gdrive")
+
+        # 3. GitHub ถูกบล็อก -> สลับไป Google Drive อัตโนมัติ
+        with patch("auto_updater.check_github_update", return_value=gh_fail), \
+             patch("auto_updater.check_gdrive_update", return_value=gd_149):
+            res_fb = check_dual_source_update("1.4.8", preferred_channel="auto")
+        self.assertTrue(res_fb["success"])
+        self.assertEqual(res_fb["channel"], "gdrive")
+
+        # 4. เลือกเฉพาะช่องทาง GitHub
+        with patch("auto_updater.check_github_update", return_value=gh_fail) as m_gh, \
+             patch("auto_updater.check_gdrive_update", return_value=gd_149) as m_gd:
+            res_only = check_dual_source_update("1.4.8", preferred_channel="github")
+        self.assertFalse(res_only["success"])
+        m_gh.assert_called_once()
+        m_gd.assert_not_called()
 
 
 if __name__ == "__main__":

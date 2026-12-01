@@ -9,6 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.0] - 2026-12-01 (Dual-Channel Updater, Adaptive Multi-Monitor Fingerprint UI & Safe Excel Staging/Backup)
+
+### Added & Fixed
+- **Dual-Channel Auto-Updater (`auto_updater.py`, `app.py`):**
+  - รองรับการตรวจสอบและอัปเดตโปรแกรมได้ทั้ง **2 ช่องทางพร้อมกัน (GitHub Releases + Google Drive)** พร้อมตัวเลือกสลับโหมด `อัตโนมัติ (ทั้ง 2 ทาง)` / `GitHub` / `Google Drive`
+  - โหมดอัตโนมัติเลือกเวอร์ชันที่ใหม่กว่าให้อัตโนมัติ และสลับไปใช้ช่องทางสำรองทันทีหากช่องทางหลักเชื่อมต่อไม่ได้หรือดาวน์โหลดไม่สำเร็จ
+- **Adaptive Multi-Monitor UI Fix (`app.py` — `center_window` & `FingerprintImportDialog`):**
+  - แก้ปัญหาปุ่มดำเนินการ/ซิงค์ในหน้าต่าง **นำเข้าเวลาสแกนนิ้ว (`FingerprintImportDialog`)** หายหรือหลุดขอบจอบนโน้ตบุ๊กที่ต่อจอนอกหรือตั้งค่า DPI Scaling 125%–150%
+  - อัปเกรด `center_window` ให้ใช้ Win32 `MonitorFromWindow` + `GetMonitorInfoW` (`rcWork`) ตรวจจับพื้นที่ใช้งานจริงของจอที่เปิดอยู่ (รองรับหลายจอ/พิกัดติดลบ/ไม่ทับ Taskbar)
+  - ปักหมุดแถบปุ่มด้านล่าง (`side="bottom"`) ก่อนเนื้อหาหลักและปรับพื้นที่กลางเป็น Scrollable พร้อมลด `minsize` เหลือ `700x460` ทำให้ปุ่มกดมองเห็นตลอดเวลาในทุกขนาดหน้าจอ
+- **Zero-Corruption Excel Save & Timestamped Auto-Backup (`app.py`):**
+  - แก้สาเหตุไฟล์ `.xlsm`/`.xlsx` เสียหายหลังกรอกสแกนนิ้ว:
+    - ปรับ `restore_workbook_drawings` ให้ normalize พาธความสัมพันธ์ (`/xl/drawings/...` == `../drawings/...`) ตัดความสัมพันธ์ drawing ซ้ำซ้อน (`rId1`/`rId2`) และใส่ `xmlns:r` ในตำแหน่ง OOXML ที่ถูกต้อง
+    - เพิ่ม `_sanitize_excel_text` ล้างอักขระควบคุมต้องห้ามใน XML 1.0 ที่อาจติดมากับไฟล์สแกนนิ้ว `.csv`/`.txt`
+    - เพิ่ม `verify_excel_package_integrity` ตรวจสอบ CRC, XML syntax และความสอดคล้องของ `r:id` ทั้งหมดบนไฟล์พัก (Safe Staging) ก่อนแทนที่ไฟล์จริงแบบ Atomic
+    - เพิ่มการสำรองไฟล์ต้นฉบับอัตโนมัติแบบระบุวัน-เวลาในโฟลเดอร์ **`Backup_STAFF_TIME\`** ทุกครั้งก่อนบันทึก (ไม่เขียนทับไฟล์สำรองเดิม)
+
+---
+
+## [1.4.9] - 2026-11-21 (Macro Button & Drawing Relationship Sync Fix)
+
+### Fixed
+- **Excel `.xlsm` Drawing & Macro Button Preservation (`app.py`):**
+  - แก้ปัญหา `extract_workbook_drawings` / `restore_workbook_drawings` กรณี `openpyxl` เรียงเลข `r:id` ใหม่ใน `sheet*.xml` (เช่น `rId2` ➔ `rId1`) แล้วไม่ตรงกับ `sheet*.xml.rels` เดิม ซึ่งทำให้ Excel แจ้ง `Removed Part: Drawing shape.` และลบปุ่ม Macro หลังบันทึกไฟล์
+  - ปรับให้ซิงค์ `r:id` ระหว่าง `sheet*.xml`, `sheet*.xml.rels`, `xl/drawings/*`, `xl/media/*`, `vml`, และ `[Content_Types].xml` ให้ตรงกัน 100%
+
+---
+
+## [1.4.8] - 2026-11-18 (Half-Day Net Hours Audit, Morning Partial Leave & Cross-Day Midnight Checkout)
+
+### Added & Fixed
+- **Overnight & Cross-Day After-Midnight Checkout (`00:00 - 04:00 น.`, `app.py`):**
+  - รองรับการสแกนเลิกงานหลังเที่ยงคืนถึง `04:00 น.` ทั้งกรณีอยู่ในวันเดิม (`07:20 01:25`) และกรณีที่เครื่องสแกนบันทึกเวลา `00:00 - 04:00 น.` ไว้ใน **ชีท/ไฟล์ของวันถัดไป (`D+1`)** โดยย้ายเวลาต้นวันของ `D+1` กลับมาต่อท้ายวันเดิม (`D`) อัตโนมัติทั้งตอนนำเข้าสแกนนิ้ว (`inject_fingerprint_scans_to_workbook`), ประมวลผลฝังค่า Excel (`evaluate_all_records`), และตรวจเวลา (`analyze_attendance_anomalies`)
+  - ฝังเวลาออกปัดเศษลงช่วง 30 นาที (เช่น `01:25 -> 01:00`) ลงช่อง `Check-Out` พร้อมปรับสูตรคำนวณชั่วโมงข้ามคืน (`MOD(L-K,1)` และ `MIN(L+IF(L<K,1,0), TIME(13,0,0))`) และแก้บั๊ก `assigned_checkouts` ให้แยก key ตามชีทป้องกันการชนกันเมื่อทำงานดึกหลายคืนติดกัน
+- **Partial Leave Side Detection (`app.py`):**
+  - แยกแยะการลาไม่เต็มวันช่วงเช้า (เช่น เคส `5403` ลาป่วยเช้า 2 ชม.) ออกจากช่วงบ่ายอย่างแม่นยำ ฝัง `Check-in = 07:30` และคืนค่าสูตร `Check-Out` ที่เคยถูกฝังผิดพลาดเมื่อไม่มีสแกนออกหรือใบแจ้งฯ
+- **Incomplete 8h Net Hours / Half-Day Leave Rule (`app.py`):**
+  - ตรวจจับพนักงานที่ทำงานสุทธิไม่ครบ `8 ชม.` (หักพักเที่ยง 12:00–13:00 น.) และเข้าข่ายต้องมีใบลาครึ่งวันเช้า/บ่าย ลงหมวด `'ไม่ครบ 8 ชม. (ขาดใบลา)'` พร้อมการ์ด KPI ใบที่ 5 ในหน้าต่าง `AnomalyDialog` และคอลัมน์ในชีท `'ไม่มีแจ้งในระบบ'` (โดยไม่ติดตามกรณีเข้าสายช่วงเช้าที่อยู่ถึงเวลาเลิกงานปกติ)
+
+---
+
 ## [1.4.7] - 2026-11-18 (CNTIWEB Waiting Approve Sync Support)
 
 ### Added & Fixed
