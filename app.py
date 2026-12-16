@@ -88,7 +88,7 @@ from fluent_ui import (
 )
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - GitHub + Google Drive)
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -1328,6 +1328,27 @@ def calculate_holiday_checkout_time(latest_dec):
     return time(h, 30 if m >= 30 else 0)
 
 
+def calculate_checkin_time_ceiling(time_val):
+    """
+    คำนวณเวลาเข้างาน (Check-in) ปัดเศษขึ้นเป็นช่วงละ 30 นาที ขั้นต่ำ 07:30 น.
+    สอดคล้องกับสูตร Time-In ของ Excel: MAX(07:30, 07:30 + CEILING((t - 07:30), 0.5))
+    เช่น 07:25 -> 07:30, 07:33 -> 08:00, 09:29 -> 09:30, 09:31 -> 10:00, 12:55 -> 13:00
+    """
+    t_dec = to_decimal_hours(time_val)
+    if t_dec is None:
+        return time(7, 30)
+    total_mins = int(round((t_dec % 24.0) * 60))
+    base_mins = 7 * 60 + 30
+    if total_mins <= base_mins:
+        return time(7, 30)
+    diff = total_mins - base_mins
+    ceiled_diff = ((diff + 29) // 30) * 30
+    res_mins = base_mins + ceiled_diff
+    h = (res_mins // 60) % 24
+    m = res_mins % 60
+    return time(h, m)
+
+
 def check_fingerprint_scans(val):
     """
     ตรวจสอบข้อมูลการสแกนนิ้วดิบ (ช่อง E / Time ของไฟล์ STAFF TIME)
@@ -1918,6 +1939,17 @@ def is_unpaid_leave(leave_type_text):
     ])
 
 
+def is_partial_unpaid_leave_text(leave_type_text):
+    """
+    ตรวจสอบว่าข้อความในช่องประเภทการลาเป็นการลาไม่เต็มวันแบบไม่ได้รับค่าจ้างหรือไม่
+    เช่น 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.' (ไม่รวมลาเต็มวันที่ไม่มีระบุชั่วโมง/ครึ่งวัน)
+    """
+    if not is_unpaid_leave(leave_type_text):
+        return False
+    s = str(leave_type_text).strip()
+    return any(tok in s for tok in ("ชม.", "ชั่วโมง", "ครึ่งวัน"))
+
+
 def parse_leave_duration(dur_raw):
     """
     แยกวิเคราะห์ระยะเวลาการลา เช่น '0 วัน 4 ชั่วโมง 150 นาที' -> is_partial=True, hrs=4.25
@@ -2420,11 +2452,15 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
         return None, "", 'not_found', f"ไม่พบรหัส {emp_id} ในตารางชีทนี้"
 
     full_day_leaves = {}
+    partial_unpaid_leaves = set()
     for rec in leave_records:
         if not rec.get('is_partial', False):
             full_day_leaves[(rec['emp_id'], rec['date'])] = rec
+        elif is_unpaid_leave(rec.get('leave_type_raw', '')):
+            partial_unpaid_leaves.add((rec['emp_id'], rec['date']))
 
     att_slip_keys = {(r['emp_id'], r['date'], r['target_col']) for r in attendance_records}
+    pending_cell_updates = {}
 
     overnight_ctx = _collect_cross_day_overnight_transfers(wb, sheet_date_map, col_config=cfg)
     effective_scans = overnight_ctx['effective_scans']
@@ -2651,47 +2687,79 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
 
         # 3. จัดการเวลาเข้า-ออก กรณีลาไม่เต็มวัน (Partial Leave เช่น ครึ่งวัน/รายชั่วโมง)
         if is_partial and hrs is not None:
-            # แยกแยะว่าเป็นการลาช่วงบ่าย (ปรับเวลาออก 16:30) หรือ ลาช่วงเช้า (ปรับเวลาเข้า 07:30)
-            is_afternoon_leave = is_partial_leave_afternoon(
-                hrs, e_min, e_max, start_time_raw=rec.get('start_time_raw', '')
-            )
-
-            if is_afternoon_leave:
-                # ถ้าลาครึ่งวันบ่าย: ไม่ใส่สถานะช่อง Q และไม่แตะต้องช่อง L (ปล่อยตามเวลาสแกนเช้าจริง/สูตรเดิม) แต่จะปรับช่อง M ให้เลิก 16:30
+            if is_unpaid:
+                # กฎลาไม่รับค่าจ้าง (Unpaid Partial Leave):
+                # ห้ามฝังเวลาเข้า 07:30 หรือเวลาออก 16:30 อัตโนมัติ (ต้องไม่ได้ชั่วโมงทำงานในช่วงที่ลาไม่รับค่าจ้างทุกเคส และรอใบแจ้งเวลาทำงานหากสแกนไม่ครบ)
+                # หากเวอร์ชันก่อนหน้าเคยฝังเวลาผิด (เช่น 16:30 หรือ 07:30) โดยไม่มีสแกนจริงรองรับและไม่มีใบแจ้งฯ ให้คืนค่าสูตรเดิมของคอลัมน์
                 cell_m_cur = ws[f"{checkout_col}{row}"].value
-                if not _is_cell_matching_time(cell_m_cur, time(16, 30)):
-                    cell_updates[f"{checkout_col}{row}"] = time(16, 30)
-                    mod_actions.append(f"ปรับเวลาออก (ลาบ่าย) {checkout_col}{row} ➔ 16:30")
-                    target_cells_list.append(f"{checkout_col}{row}")
-                # หากช่องเข้างานเคยถูกฝังเวลาผิดโดยไม่มีสแกนเข้าและไม่มีใบแจ้งฯ ให้คืนค่าสูตร
-                cell_l_cur = ws[f"{checkin_col}{row}"].value
-                if (not h_in and 'มีใบแจ้งฯ' not in cell_g_val
-                        and (rec['emp_id'], rec['date'], 'L') not in att_slip_keys
-                        and not str(cell_l_cur or '').strip().startswith('=')
-                        and is_valid_time(cell_l_cur)):
-                    pat_in = _find_existing_col_formula_pattern(ws, checkin_col, start_row)
-                    if pat_in:
-                        cell_updates[f"{checkin_col}{row}"] = pat_in.format(row=row)
-                        mod_actions.append(f"คืนค่าสูตรเวลาเข้า {checkin_col}{row} (เดิม {format_time_val(cell_l_cur)})")
-                        target_cells_list.append(f"{checkin_col}{row}")
-            else:
-                # ถ้าลาเช้า บ่ายมาทำ: แก้เวลาเข้า เป็น 7:30 ไม่แตะต้องขาออก (ให้ใช้เวลาตามจริงในชีท) และไม่ลงสถานะช่อง Q
-                cell_l_cur = ws[f"{checkin_col}{row}"].value
-                if not _is_cell_matching_time(cell_l_cur, time(7, 30)):
-                    cell_updates[f"{checkin_col}{row}"] = time(7, 30)
-                    mod_actions.append(f"ปรับเวลาเข้า (ลาเช้า) {checkin_col}{row} ➔ 7:30")
-                    target_cells_list.append(f"{checkin_col}{row}")
-                # หากช่องเลิกงานเคยถูกฝังเป็น 16:30 ผิดพลาด (เช่น เคส 5403 ที่มีสแกนเช้าเวลาเดียว) โดยไม่มีสแกนออกและไม่มีใบแจ้งฯ ให้คืนค่าสูตร
-                cell_m_cur = ws[f"{checkout_col}{row}"].value
-                if (not h_out and 'มีใบแจ้งฯ' not in cell_g_val
+                if ('มีใบแจ้งฯ' not in cell_g_val
                         and (rec['emp_id'], rec['date'], 'M') not in att_slip_keys
                         and not str(cell_m_cur or '').strip().startswith('=')
-                        and is_valid_time(cell_m_cur)):
+                        and is_valid_time(cell_m_cur)
+                        and (not h_out or (_is_cell_matching_time(cell_m_cur, time(16, 30)) and (e_max is None or e_max < 16.0)))):
                     pat_out = _find_existing_col_formula_pattern(ws, checkout_col, start_row)
                     if pat_out:
                         cell_updates[f"{checkout_col}{row}"] = pat_out.format(row=row)
-                        mod_actions.append(f"คืนค่าสูตรเวลาออก {checkout_col}{row} (เดิมตั้งผิดเป็น {format_time_val(cell_m_cur)})")
+                        mod_actions.append(
+                            f"คืนค่าสูตรเวลาออก {checkout_col}{row} (ลาไม่รับค่าจ้างไม่ฝังเวลา {format_time_val(cell_m_cur)} รอใบแจ้งฯ)"
+                        )
                         target_cells_list.append(f"{checkout_col}{row}")
+
+                cell_l_cur = ws[f"{checkin_col}{row}"].value
+                if ('มีใบแจ้งฯ' not in cell_g_val
+                        and (rec['emp_id'], rec['date'], 'L') not in att_slip_keys
+                        and not str(cell_l_cur or '').strip().startswith('=')
+                        and is_valid_time(cell_l_cur)
+                        and (not h_in or (_is_cell_matching_time(cell_l_cur, time(7, 30)) and (e_min is None or e_min > 7.5)))):
+                    pat_in = _find_existing_col_formula_pattern(ws, checkin_col, start_row)
+                    if pat_in:
+                        cell_updates[f"{checkin_col}{row}"] = pat_in.format(row=row)
+                        mod_actions.append(
+                            f"คืนค่าสูตรเวลาเข้า {checkin_col}{row} (ลาไม่รับค่าจ้างไม่ฝังเวลา {format_time_val(cell_l_cur)} รอใบแจ้งฯ)"
+                        )
+                        target_cells_list.append(f"{checkin_col}{row}")
+            else:
+                # แยกแยะว่าเป็นการลาช่วงบ่าย (ปรับเวลาออก 16:30) หรือ ลาช่วงเช้า (ปรับเวลาเข้า 07:30)
+                is_afternoon_leave = is_partial_leave_afternoon(
+                    hrs, e_min, e_max, start_time_raw=rec.get('start_time_raw', '')
+                )
+
+                if is_afternoon_leave:
+                    # ถ้าลาครึ่งวันบ่าย: ไม่ใส่สถานะช่อง Q และไม่แตะต้องช่อง L (ปล่อยตามเวลาสแกนเช้าจริง/สูตรเดิม) แต่จะปรับช่อง M ให้เลิก 16:30
+                    cell_m_cur = ws[f"{checkout_col}{row}"].value
+                    if not _is_cell_matching_time(cell_m_cur, time(16, 30)):
+                        cell_updates[f"{checkout_col}{row}"] = time(16, 30)
+                        mod_actions.append(f"ปรับเวลาออก (ลาบ่าย) {checkout_col}{row} ➔ 16:30")
+                        target_cells_list.append(f"{checkout_col}{row}")
+                    # หากช่องเข้างานเคยถูกฝังเวลาผิดโดยไม่มีสแกนเข้าและไม่มีใบแจ้งฯ ให้คืนค่าสูตร
+                    cell_l_cur = ws[f"{checkin_col}{row}"].value
+                    if (not h_in and 'มีใบแจ้งฯ' not in cell_g_val
+                            and (rec['emp_id'], rec['date'], 'L') not in att_slip_keys
+                            and not str(cell_l_cur or '').strip().startswith('=')
+                            and is_valid_time(cell_l_cur)):
+                        pat_in = _find_existing_col_formula_pattern(ws, checkin_col, start_row)
+                        if pat_in:
+                            cell_updates[f"{checkin_col}{row}"] = pat_in.format(row=row)
+                            mod_actions.append(f"คืนค่าสูตรเวลาเข้า {checkin_col}{row} (เดิม {format_time_val(cell_l_cur)})")
+                            target_cells_list.append(f"{checkin_col}{row}")
+                else:
+                    # ถ้าลาเช้า บ่ายมาทำ: แก้เวลาเข้า เป็น 7:30 ไม่แตะต้องขาออก (ให้ใช้เวลาตามจริงในชีท) และไม่ลงสถานะช่อง Q
+                    cell_l_cur = ws[f"{checkin_col}{row}"].value
+                    if not _is_cell_matching_time(cell_l_cur, time(7, 30)):
+                        cell_updates[f"{checkin_col}{row}"] = time(7, 30)
+                        mod_actions.append(f"ปรับเวลาเข้า (ลาเช้า) {checkin_col}{row} ➔ 7:30")
+                        target_cells_list.append(f"{checkin_col}{row}")
+                    # หากช่องเลิกงานเคยถูกฝังเป็น 16:30 ผิดพลาด (เช่น เคส 5403 ที่มีสแกนเช้าเวลาเดียว) โดยไม่มีสแกนออกและไม่มีใบแจ้งฯ ให้คืนค่าสูตร
+                    cell_m_cur = ws[f"{checkout_col}{row}"].value
+                    if (not h_out and 'มีใบแจ้งฯ' not in cell_g_val
+                            and (rec['emp_id'], rec['date'], 'M') not in att_slip_keys
+                            and not str(cell_m_cur or '').strip().startswith('=')
+                            and is_valid_time(cell_m_cur)):
+                        pat_out = _find_existing_col_formula_pattern(ws, checkout_col, start_row)
+                        if pat_out:
+                            cell_updates[f"{checkout_col}{row}"] = pat_out.format(row=row)
+                            mod_actions.append(f"คืนค่าสูตรเวลาออก {checkout_col}{row} (เดิมตั้งผิดเป็น {format_time_val(cell_m_cur)})")
+                            target_cells_list.append(f"{checkout_col}{row}")
 
         # หากมีข้อมูลเป้าหมายครบถ้วนอยู่แล้วทุกช่อง ให้ถือว่าข้าม
         if not cell_updates:
@@ -2707,15 +2775,19 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             })
             continue
 
+        for _c, _v in cell_updates.items():
+            pending_cell_updates[(sheet_name, _c)] = _v
+
         counts['update'] += 1
         counts['leave_updates'] += 1
         action_str = " | ".join(mod_actions)
+        leave_kind_label = 'ลาไม่เต็มวัน (ไม่รับค่าจ้าง-ไม่ฝังเวลา)' if (is_partial and is_unpaid) else ('ลาไม่เต็มวัน' if is_partial else 'ลาเต็มวัน')
         evaluated_items.append({
             'sheet': sheet_name, 'date': rec['date'], 'emp_id': rec['emp_id'],
             'input_name': rec['emp_raw'], 'sheet_name': s_name, 'type': 'วันลา',
             'leave_type': clean_name, 'status': '✅ จะอัปเดต', 'status_type': 'update',
             'scans': scans_str, 'target_cells': ", ".join(target_cells_list), 'action': action_str,
-            'detail': f"{'ลาไม่เต็มวัน' if is_partial else 'ลาเต็มวัน'} ({clean_name})" + (f" [{m_msg}]" if m_msg else ""),
+            'detail': f"{leave_kind_label} ({clean_name})" + (f" [{m_msg}]" if m_msg else ""),
             'row': row, 'cell_updates': cell_updates,
             'audit_entry': {"sheet": sheet_name, "emp_id": rec['emp_id'], "input_name": rec['emp_raw'], "sheet_name": s_name, "type": "วันลา", "status": "✅ อัปเดตสำเร็จ", "scans": scans_str, "detail": action_str}
         })
@@ -2776,6 +2848,31 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             for td in (to_decimal_hours(s) for s in scans_list)
         ) if scans_list else (e_max is not None and e_max >= 16.5)
 
+        effective_g_val = str(
+            pending_cell_updates.get((sheet_name, f"{leave_type_col}{row}"), ws[f"{leave_type_col}{row}"].value) or ''
+        ).strip()
+        has_partial_unpaid = (
+            (rec['emp_id'], rec['date']) in partial_unpaid_leaves
+            or is_partial_unpaid_leave_text(effective_g_val)
+        )
+        if has_partial_unpaid:
+            orig_dec = to_decimal_hours(rec.get('orig_time'))
+            if target_col == 'M' and orig_dec is not None:
+                if has_evening_scan and not has_morning_scan and 12.0 <= orig_dec < 16.0:
+                    # ลาเช้าไม่รับค่าจ้างแล้วมาทำงานช่วงบ่าย (เช่น แจ้งเข้า 13:00 และมีสแกนออกเย็นแล้ว) -> ลงช่อง Check-in ตามเวลาจริงปัดขึ้น 30 นาที
+                    target_col = 'L'
+                    actual_target_col = checkin_col
+                    target_time_obj = calculate_checkin_time_ceiling(orig_dec)
+                    attend_type = 'เข้างาน (ลาไม่รับค่าจ้าง)'
+                elif 11.5 < orig_dec < 16.5:
+                    # ลาบ่ายไม่รับค่าจ้างและยื่นใบแจ้งเวลาออกช่วงเที่ยง/บ่าย (เช่น 12:00) -> ห้ามปัดขึ้นเป็น 16:30 ให้ปัดลง 30 นาทีตามจริง
+                    target_time_obj = calculate_holiday_checkout_time(orig_dec)
+                    attend_type = 'ออกงาน (ลาไม่รับค่าจ้าง)'
+            elif target_col == 'L' and orig_dec is not None and orig_dec > 7.5:
+                # ลาเช้าไม่รับค่าจ้างและยื่นใบแจ้งเวลาเข้าสาย/หลังลา (เช่น 09:30 หรือ 07:33) -> ห้ามลดเป็น 07:30 ให้ปัดขึ้น 30 นาทีตามสูตร Time-In
+                target_time_obj = calculate_checkin_time_ceiling(orig_dec)
+                attend_type = 'เข้างาน (ลาไม่รับค่าจ้าง)'
+
         # 1. ข้ามกรณีมีสแกนครบทั้งเช้า (< 12:00) และเย็น (>= 16:30) จริงแล้ว
         if has_morning_scan and has_evening_scan:
             counts['skip_scan'] += 1
@@ -2818,7 +2915,7 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             })
             continue
 
-        time_cell_val = ws[f"{actual_target_col}{row}"].value
+        time_cell_val = pending_cell_updates.get((sheet_name, f"{actual_target_col}{row}"), ws[f"{actual_target_col}{row}"].value)
         targ_dec = target_time_obj.hour + target_time_obj.minute / 60.0
         is_exact_time = _is_cell_matching_time(time_cell_val, target_time_obj)
         formula_fixes = _adapt_overnight_row_formulas(ws, row, checkin_col, checkout_col) if (
@@ -2848,11 +2945,14 @@ def evaluate_all_records(wb, sheet_date_map, leave_records, attendance_records, 
             cell_updates.update(formula_fixes)
             mod_actions.append("ปรับสูตรคำนวณชั่วโมงข้ามเที่ยงคืน")
 
-        cell_g_val = str(ws[f"{leave_type_col}{row}"].value or '').strip()
+        cell_g_val = effective_g_val
         if "มีใบแจ้งฯ" not in cell_g_val:
             new_g = f"{cell_g_val} / มีใบแจ้งฯ" if (cell_g_val and cell_g_val != "None") else "มีใบแจ้งฯ"
             mod_actions.append(f"เติมช่อง {leave_type_col}{row} ➔ '{new_g}'")
             cell_updates[f"{leave_type_col}{row}"] = new_g
+
+        for _c, _v in cell_updates.items():
+            pending_cell_updates[(sheet_name, _c)] = _v
 
         counts['update'] += 1
         counts['attend_updates'] += 1
@@ -5697,6 +5797,13 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
 
             # หากมีรายการแจ้งในระบบแล้ว (มีใบแจ้งฯ หรือมีบันทึกการลาในช่อง G หรือรหัสวันลาในช่อง Q)
             has_system_notification = has_leave or has_q_code
+            # ยกเว้นกรณีลาไม่เต็มวันแบบไม่ได้รับค่าจ้างที่ยังไม่มีใบแจ้งฯ: ห้ามฝังเวลาอัตโนมัติและต้องยังติดตามสแกนขาที่ขาด
+            is_partial_unpaid_leave = (
+                has_leave
+                and is_partial_unpaid_leave_text(leave_val)
+                and ('มีใบแจ้งฯ' not in leave_val)
+                and not has_q_code
+            )
 
             # 2. เวลาค่าจริงจากสแกนนิ้ว: ช่อง J (Time-In) และ K (Time-Out)
             j_val = ws[f"{time_in_col}{r}"].value
@@ -5716,6 +5823,26 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
             raw_scan_val = ws[f"{scan_col}{r}"].value
             scan_val = effective_scans[row_key] if row_key in effective_scans else raw_scan_val
             has_in_raw, has_out_raw, scans_list, e_dec, l_dec = check_fingerprint_scans(scan_val)
+
+            # ป้องกันค่า Time-Out หลอกจากการที่สูตร Excel เอาสแกนเข้าเช้าตัวเดียว (เช่น 07:33) มาปัดลงเป็น 07:30 ในช่อง Time-Out
+            if has_k and not has_out_raw:
+                k_dec_chk = to_decimal_hours(k_val)
+                j_dec_chk = to_decimal_hours(j_val) if has_j else None
+                m_explicit_missing = str(raw_m_val_orig or '').strip() in ['ไม่ได้แสกน', 'ไม่ได้สแกน']
+                if (k_dec_chk is not None
+                        and AFTER_MIDNIGHT_CHECKOUT_CUTOFF < k_dec_chk < 12.0
+                        and (m_explicit_missing or (j_dec_chk is not None and k_dec_chk <= j_dec_chk))):
+                    has_k = False
+
+            # ป้องกันค่า Time-In หลอกจากการที่สูตร Excel เอาสแกนออกเย็นตัวเดียว (เช่น 17:33) มาปัดขึ้นเป็น 18:00 ในช่อง Time-In
+            if has_j and not has_in_raw:
+                j_dec_chk = to_decimal_hours(j_val)
+                k_dec_chk = to_decimal_hours(k_val) if has_k else None
+                l_explicit_missing = str(l_val or '').strip() in ['ไม่ได้แสกน', 'ไม่ได้สแกน']
+                if (j_dec_chk is not None
+                        and j_dec_chk >= 16.0
+                        and (l_explicit_missing or (k_dec_chk is not None and j_dec_chk >= k_dec_chk))):
+                    has_j = False
 
             # หากเวลาช่วง 00:00 - 04:00 น. ของแถวนี้ถูกย้ายไปปิดกะวันก่อนหน้าแล้ว (D+1 -> D)
             # ไม่ใช้ค่า Time-In/Out หรือ Check-in/Out ที่ Excel เคยคำนวณค้างจากสแกนหลังเที่ยงคืนนั้น
@@ -5748,11 +5875,14 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
                 out_confirmed = True
 
             # หากมีรายการแจ้งในระบบแล้ว (มีใบลา หรือใบแจ้งฯ ในช่อง G หรือรหัสวันลาในช่อง Q) -> ข้อมูลได้รับอนุมัติ/บันทึกแล้ว ไม่ถือว่าไม่มีแจ้ง
-            if has_system_notification:
+            # ยกเว้นลาไม่รับค่าจ้างไม่เต็มวันที่ยังไม่มีใบแจ้งฯ ซึ่งยังต้องตรวจสอบว่าสแกนครบเข้า-ออกหรือไม่
+            if has_system_notification and not is_partial_unpaid_leave:
                 continue
 
             # ถ้าทั้งเวลาเข้าและเวลาออกได้รับการยืนยันครบถ้วน -> ตรวจเพิ่มเฉพาะวันทำงานปกติว่าทำงานไม่ครบ 8 ชม. (เข้าข่ายต้องลาครึ่งวัน) หรือไม่
             if in_confirmed and out_confirmed:
+                if is_partial_unpaid_leave:
+                    continue
                 if not is_sunday and not is_holiday:
                     t_in_dec, t_in_str = _resolve_time_component(l_val, has_l, j_val, has_j, e_dec, scans_list, pick_earliest=True)
                     t_out_dec, t_out_str = _resolve_time_component(m_val, has_m, k_val, has_k, l_dec, scans_list, pick_earliest=False)
@@ -5796,9 +5926,15 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
             # 1. สแกนขาเดียว (Missing Punch) - มีเข้าแต่ขาดออก หรือ มีออกแต่ขาดเข้า
             if in_confirmed and not out_confirmed:
                 time_in_str = format_time_val(l_val if has_l else (j_val if has_j else (scans_list[0] if scans_list else '')))
-                note = f"มีเวลาเข้า ({time_in_str})" if time_in_str else "มีเวลาเข้า"
-                detail = f"ลืมสแกนออก ({note})"
-                action = 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาออก'
+                base_note = f"มีเวลาเข้า ({time_in_str})" if time_in_str else "มีเวลาเข้า"
+                if is_partial_unpaid_leave:
+                    note = f"{base_note} | {leave_val} (รอใบแจ้งฯ)"
+                    detail = f"ลืมสแกนออก ({note}) — ลาไม่รับค่าจ้างไม่ฝังเวลาอัตโนมัติ"
+                    action = 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาออก (ลาไม่รับค่าจ้างต้องใช้ใบแจ้งฯ)'
+                else:
+                    note = base_note
+                    detail = f"ลืมสแกนออก ({note})"
+                    action = 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาออก'
                 anomalies.append({
                     'category': 'missing_punch',
                     'category_desc': 'ลืมสแกน (ขาเดียว)',
@@ -5823,9 +5959,15 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
 
             elif not in_confirmed and out_confirmed:
                 time_out_str = format_time_val(m_val if has_m else (k_val if has_k else (scans_list[-1] if scans_list else '')))
-                note = f"มีเวลาออก ({time_out_str})" if time_out_str else "มีเวลาออก"
-                detail = f"ลืมสแกนเข้า ({note})"
-                action = 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาเข้า'
+                base_note = f"มีเวลาออก ({time_out_str})" if time_out_str else "มีเวลาออก"
+                if is_partial_unpaid_leave:
+                    note = f"{base_note} | {leave_val} (รอใบแจ้งฯ)"
+                    detail = f"ลืมสแกนเข้า ({note}) — ลาไม่รับค่าจ้างไม่ฝังเวลาอัตโนมัติ"
+                    action = 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาเข้า (ลาไม่รับค่าจ้างต้องใช้ใบแจ้งฯ)'
+                else:
+                    note = base_note
+                    detail = f"ลืมสแกนเข้า ({note})"
+                    action = 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาเข้า'
                 anomalies.append({
                     'category': 'missing_punch',
                     'category_desc': 'ลืมสแกน (ขาเดียว)',
@@ -5848,29 +5990,52 @@ def analyze_attendance_anomalies(main_source, col_config=None, skip_sunday=None,
                 counts['missing_punch'] += 1
                 counts['total'] += 1
 
-            # 2. ไม่พบสแกนและไม่ลา (Unrecorded Absence) - ไม่มีสแกน และไม่มีการแจ้งในระบบ
+            # 2. ไม่พบสแกนและไม่ลา (Unrecorded Absence) - ไม่มีสแกน และไม่มีการแจ้งในระบบ (หรือลาไม่รับค่าจ้างไม่เต็มวันแต่ไม่พบสแกนเลย)
             elif not in_confirmed and not out_confirmed and not is_holiday and not is_sunday:
-                anomalies.append({
-                    'category': 'unrecorded_absence',
-                    'category_desc': 'ไม่พบสแกนและไม่ลา',
-                    'sheet': sheet_name,
-                    'date': dt.strftime('%d/%m/%Y'),
-                    'date_obj': dt,
-                    'emp_id': emp_id,
-                    'emp_name': emp_name,
-                    'scan_raw': '-',
-                    'scans_list': [],
-                    'scans_str': '-',
-                    'item': 'ไม่พบสแกนและไม่ลา',
-                    'note': 'ไม่พบสแกนนิ้วและไม่มีบันทึกการลา',
-                    'detail': 'ไม่พบสแกนนิ้วในระบบ และไม่มีบันทึกข้อมูลการลาในตาราง',
-                    'action_needed': 'ตรวจสอบว่าพนักงานขาดงาน หรือยังไม่ได้บันทึกใบลาที่ได้รับอนุมัติ',
-                    'is_sunday': False,
-                    'is_holiday': False,
-                    'holiday_name': ''
-                })
-                counts['unrecorded_absence'] += 1
-                counts['total'] += 1
+                if is_partial_unpaid_leave:
+                    anomalies.append({
+                        'category': 'missing_punch',
+                        'category_desc': 'ลืมสแกน (ขาเดียว)',
+                        'sheet': sheet_name,
+                        'date': dt.strftime('%d/%m/%Y'),
+                        'date_obj': dt,
+                        'emp_id': emp_id,
+                        'emp_name': emp_name,
+                        'scan_raw': '-',
+                        'scans_list': [],
+                        'scans_str': '-',
+                        'item': 'ลืมสแกนเข้า-ออก',
+                        'note': f"{leave_val} (ไม่พบสแกนทั้งเข้า-ออก รอใบแจ้งฯ)",
+                        'detail': f"มีรายการ {leave_val} แต่ไม่พบเวลาสแกนเข้า-ออกของช่วงที่มาทำงาน",
+                        'action_needed': 'ติดตามขอใบแจ้งเวลาทำงานเพื่อยืนยันเวลาทำงานช่วงที่ไม่ได้ลา',
+                        'is_sunday': False,
+                        'is_holiday': False,
+                        'holiday_name': h_name or ''
+                    })
+                    counts['missing_punch'] += 1
+                    counts['total'] += 1
+                else:
+                    anomalies.append({
+                        'category': 'unrecorded_absence',
+                        'category_desc': 'ไม่พบสแกนและไม่ลา',
+                        'sheet': sheet_name,
+                        'date': dt.strftime('%d/%m/%Y'),
+                        'date_obj': dt,
+                        'emp_id': emp_id,
+                        'emp_name': emp_name,
+                        'scan_raw': '-',
+                        'scans_list': [],
+                        'scans_str': '-',
+                        'item': 'ไม่พบสแกนและไม่ลา',
+                        'note': 'ไม่พบสแกนนิ้วและไม่มีบันทึกการลา',
+                        'detail': 'ไม่พบสแกนนิ้วในระบบ และไม่มีบันทึกข้อมูลการลาในตาราง',
+                        'action_needed': 'ตรวจสอบว่าพนักงานขาดงาน หรือยังไม่ได้บันทึกใบลาที่ได้รับอนุมัติ',
+                        'is_sunday': False,
+                        'is_holiday': False,
+                        'holiday_name': ''
+                    })
+                    counts['unrecorded_absence'] += 1
+                    counts['total'] += 1
 
     # จัดกลุ่มตามชื่อพนักงาน และเรียงตามลำดับวันที่โดยอัตโนมัติ
     def anomaly_sort_key(a):

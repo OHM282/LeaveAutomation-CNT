@@ -8,6 +8,7 @@ from datetime import time, date
 from app import (
     calculate_checkout_time,
     calculate_holiday_checkout_time,
+    calculate_checkin_time_ceiling,
     calculate_net_work_hours,
     evaluate_half_day_leave_requirement,
     is_after_midnight_checkout,
@@ -25,6 +26,7 @@ from app import (
     COMPANY_HOLIDAYS_2026,
     COMPANY_HOLIDAYS_2027,
     is_unpaid_leave,
+    is_partial_unpaid_leave_text,
     parse_approval_records,
     populate_unrecorded_sheet_in_workbook,
     analyze_attendance_anomalies,
@@ -1450,6 +1452,188 @@ def test_safe_excel_backup_and_ooxml_drawing_integrity():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_unpaid_partial_leave_no_time_embed_and_slip_flow():
+    """
+    ทดสอบกฎลาโดยไม่ได้รับค่าจ้างแบบไม่เต็มวัน (Unpaid Partial Leave — ทั้งช่วงเช้าและช่วงบ่าย):
+    1. เคสจริง 6013 (04/12/2026): สแกนเข้าสาย 07:33 (Check-in=08:00), ไม่สแกนออกตอนเที่ยง, ลาบ่ายไม่รับค่าจ้าง 3.5 ชม.
+       -> ห้ามฝัง Check-Out=16:30 (และถ้าเคยฝังผิดต้องคืนค่าสูตรเดิม) เพื่อไม่ให้ได้ชั่วโมงทำงานช่วงบ่าย
+    2. ลาเช้าไม่รับค่าจ้าง (2 ชม. / 4.5 ชม.): ห้ามฝัง Check-in=07:30 (และคืนค่าสูตรหากเคยฝังผิด)
+    3. การตรวจสอบความผิดปกติ (analyze_attendance_anomalies):
+       -> ยังต้องแจ้งเตือนลืมสแกนออก/เข้า เพื่อรอใบแจ้งฯ แม้ช่อง F มีข้อความลาไม่รับค่าจ้าง (และไม่โดนหลอกด้วย Time-Out 07:30 จากสแกนขาเดียว)
+       -> หากสแกนครบ (เช่น 07:33 12:08) หรือมี 'มีใบแจ้งฯ' แล้ว ต้องไม่แจ้งเตือนซ้ำ
+    4. เมื่อมีใบแจ้งการมาทำงานประกอบกับลาไม่รับค่าจ้างไม่เต็มวัน:
+       -> ใบแจ้งออก 12:00 / 12:08 ต้องลง 12:00 (ห้ามปัดขึ้น 16:30 -> เช้า 08:00-12:00 = 4.0 ชม.) และรวมข้อความในช่อง F ไม่ทับข้อความวันลา
+       -> ใบแจ้งเข้า 09:30 / 13:00 (ลาเช้าไม่รับค่าจ้าง) ต้องลงเวลาจริงปัดขึ้น 30 นาที (ห้ามลดเป็น 07:30)
+    5. Regression check: ลาไม่เต็มวันแบบได้รับค่าจ้าง (เช่น ลาป่วย 3.5 ชม.) ยังฝัง 16:30 ตามปกติ
+    """
+    import openpyxl
+
+    # 1. Helper checks
+    assert calculate_checkin_time_ceiling("07:25") == time(7, 30)
+    assert calculate_checkin_time_ceiling("07:30") == time(7, 30)
+    assert calculate_checkin_time_ceiling("07:33") == time(8, 0)
+    assert calculate_checkin_time_ceiling("09:29") == time(9, 30)
+    assert calculate_checkin_time_ceiling("09:30") == time(9, 30)
+    assert calculate_checkin_time_ceiling("09:31") == time(10, 0)
+    assert calculate_checkin_time_ceiling("12:55") == time(13, 0)
+    assert calculate_checkin_time_ceiling("13:00") == time(13, 0)
+    assert is_partial_unpaid_leave_text("ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.") is True
+    assert is_partial_unpaid_leave_text("ลาโดยไม่ได้รับค่าจ้าง") is False
+    assert is_partial_unpaid_leave_text("ลาป่วย 3.5 ชม.") is False
+
+    # 2. evaluate_all_records บนชีทฟอร์มใหม่ (A-P)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "04.12.26"
+    headers = [
+        (1, 'AC-No'), (2, 'Name'), (3, 'Department'), (4, 'Date'), (5, 'Time'),
+        (7, 'Left'), (8, 'Right'), (9, 'Time-In'), (10, 'Time-Out'),
+        (11, 'Check-in'), (12, 'Check-Out'), (16, 'Total')
+    ]
+    for col_idx, h_text in headers:
+        ws.cell(1, col_idx).value = h_text
+
+    f_in_pat = '=IF(OR(I{r}="",I{r}<TIME(5,0,0),I{r}>=TIME(16,0,0)),"ไม่ได้แสกน",I{r})'
+    f_out_pat = '=IF(OR(J{r}="",J{r}<=K{r}),"ไม่ได้แสกน",J{r})'
+
+    # Row 2 (6013): เคสจริง เข้าสาย 07:33, L2 เคยถูกเวอร์ชันเก่าฝังผิดเป็น 16:30 -> ต้องคืนค่าสูตรเดิมและไม่ฝัง 16:30
+    ws.append(['6013', 'ธีรศักดิ์ มีอุดร', 'Staff 1856', '04/12/2026', '07:33',
+               None, '07:33', '07:33', '08:00', '07:30', f_in_pat.format(r=2), time(16, 30), None, None, None, '=IF(O2=0,0,O2-1)'])
+    # Row 3 (6014): เหมือน 6013 แต่ L3 เป็นสูตรปกติอยู่แล้ว -> ต้องเขียนแค่ F3 ห้ามแตะ K3/L3
+    ws.append(['6014', 'ทดสอบ ลาบ่ายไม่รับค่าจ้างสด', 'Staff 1856', '04/12/2026', '07:33',
+               None, '07:33', '07:33', '08:00', '07:30', f_in_pat.format(r=3), f_out_pat.format(r=3), None, None, None, '=IF(O3=0,0,O3-1)'])
+    # Row 4 (6015): ลาเช้าไม่รับค่าจ้าง 2 ชม. สแกน 09:29 16:35, K4 เคยถูกฝังผิดเป็น 07:30 -> ต้องคืนค่าสูตรให้ K4
+    ws.append(['6015', 'ทดสอบ ลาเช้าไม่รับค่าจ้าง2ชม', 'Staff 1856', '04/12/2026', '09:29 16:35',
+               None, '09:29', '16:35', '09:30', '16:30', time(7, 30), f_out_pat.format(r=4), None, None, None, '=IF(O4=0,0,O4-1)'])
+    # Row 5 (6016): ลาเช้าไม่รับค่าจ้าง 4.5 ชม. สแกน 12:55 16:35, K5 เคยถูกฝังผิดเป็น 07:30 -> ต้องคืนค่าสูตรให้ K5
+    ws.append(['6016', 'ทดสอบ ลาเช้าไม่รับค่าจ้าง4ครึ่ง', 'Staff 1856', '04/12/2026', '12:55 16:35',
+               None, '12:55', '16:35', '13:00', '16:30', time(7, 30), f_out_pat.format(r=5), None, None, None, '=IF(O5=0,0,O5-1)'])
+    # Row 6 (6017): ลาป่วย (ได้รับค่าจ้าง) บ่าย 3.5 ชม. สแกน 07:33 -> ต้องยังฝัง L6 = 16:30 ตามปกติ
+    ws.append(['6017', 'ทดสอบ ลาป่วยบ่ายรับค่าจ้าง', 'Staff 1856', '04/12/2026', '07:33',
+               None, '07:33', '07:33', '08:00', '07:30', f_in_pat.format(r=6), f_out_pat.format(r=6), None, None, None, '=IF(O6=0,0,O6-1)'])
+
+    dt = date(2026, 12, 4)
+    sheet_date_map = {dt: "04.12.26"}
+    leave_records = [
+        {'emp_id': '6013', 'emp_raw': 'A06013 นายธีรศักดิ์ มีอุดร', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 3.5, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+        {'emp_id': '6014', 'emp_raw': 'A06014 ทดสอบ ลาบ่ายไม่รับค่าจ้างสด', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 3.5, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+        {'emp_id': '6015', 'emp_raw': 'A06015 ทดสอบ ลาเช้าไม่รับค่าจ้าง2ชม', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 2.0, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+        {'emp_id': '6016', 'emp_raw': 'A06016 ทดสอบ ลาเช้าไม่รับค่าจ้าง4ครึ่ง', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 4.5, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+        {'emp_id': '6017', 'emp_raw': 'A06017 ทดสอบ ลาป่วยบ่ายรับค่าจ้าง', 'date': dt,
+         'leave_type_raw': 'ลาป่วย - Sick Leave', 'is_partial': True, 'hours': 3.5, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+    ]
+
+    summary, items = evaluate_all_records(wb, sheet_date_map, leave_records, [])
+    assert summary['updates_count'] == 5, f"Expected 5 updates, got {summary}"
+    by_id = {it['emp_id']: it['cell_updates'] for it in items}
+
+    # 6013: ห้ามฝัง 16:30 และต้องคืนค่าสูตรให้ L2, ไม่แตะ K2 และไม่ใส่รหัสวันลาใน P2
+    assert by_id['6013'].get('F2') == 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.'
+    assert by_id['6013'].get('L2') == f_out_pat.format(r=2), f"6013 must restore L2 formula, got {by_id['6013']}"
+    assert 'K2' not in by_id['6013'] and 'P2' not in by_id['6013']
+
+    # 6014: เขียนเฉพาะ F3 ไม่แตะเวลา K3/L3
+    assert by_id['6014'] == {'F3': 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.'}, f"6014 unexpected updates: {by_id['6014']}"
+
+    # 6015 & 6016: ลาเช้าไม่รับค่าจ้าง ห้ามฝัง 07:30 และต้องคืนค่าสูตรให้ K4 / K5
+    assert by_id['6015'].get('F4') == 'ลาโดยไม่ได้รับค่าจ้าง 2 ชม.'
+    assert by_id['6015'].get('K4') == f_in_pat.format(r=4), f"6015 must restore K4 formula, got {by_id['6015']}"
+    assert 'L4' not in by_id['6015']
+
+    assert by_id['6016'].get('F5') == 'ลาโดยไม่ได้รับค่าจ้าง 4.5 ชม.'
+    assert by_id['6016'].get('K5') == f_in_pat.format(r=5), f"6016 must restore K5 formula, got {by_id['6016']}"
+    assert 'L5' not in by_id['6016']
+
+    # 6017: ลาป่วย (ได้รับค่าจ้าง) บ่าย 3.5 ชม. ยังฝัง L6 = 16:30 ตามปกติ
+    assert by_id['6017'].get('F6') == 'ลาป่วย 3.5 ชม.'
+    assert by_id['6017'].get('L6') == time(16, 30), f"Paid partial leave 6017 must still set 16:30, got {by_id['6017']}"
+
+    # 3. ทดสอบ analyze_attendance_anomalies (จำลองค่า cached ตามภาพ 6013 เป๊ะ)
+    wb_anom = openpyxl.Workbook()
+    ws_a = wb_anom.active
+    ws_a.title = "04.12.26"
+    for col_idx, h_text in headers:
+        ws_a.cell(1, col_idx).value = h_text
+
+    # 6013: เข้า 07:33, Time-In=08:00, Time-Out=07:30 (ค่าหลอกจากสแกนขาเดียว), Check-in=08:00, Check-Out='ไม่ได้แสกน', F='ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.'
+    ws_a.append(['6013', 'ธีรศักดิ์ มีอุดร', 'Staff 1856', '04/12/2026', '07:33',
+                 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.', '07:33', '07:33', '08:00', '07:30', '08:00', 'ไม่ได้แสกน', None, None, None, '=IF(O2=0,0,O2-1)'])
+    # 6020: ลาเช้าไม่รับค่าจ้าง 4.5 ชม., ลืมสแกนเข้าบ่าย มีเฉพาะออก 16:35 (Time-In หลอก=17:00)
+    ws_a.append(['6020', 'สมชาย ลาเช้าลืมสแกนเข้า', 'Staff 1856', '04/12/2026', '16:35',
+                 'ลาโดยไม่ได้รับค่าจ้าง 4.5 ชม.', '16:35', '16:35', '17:00', '16:30', 'ไม่ได้แสกน', '16:30', None, None, None, '=IF(O3=0,0,O3-1)'])
+    # 6021: ลาบ่ายไม่รับค่าจ้าง 3.5 ชม. แต่สแกนออกตอนเที่ยงครบ ('07:33 12:08') -> ไม่ต้องแจ้งเตือน
+    ws_a.append(['6021', 'สมหญิง สแกนเที่ยงครบ', 'Staff 1856', '04/12/2026', '07:33 12:08',
+                 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม.', '07:33', '12:08', '08:00', '12:00', '08:00', '12:00', None, None, None, '=IF(O4=0,0,O4-1)'])
+    # 6022: ลาบ่ายไม่รับค่าจ้าง 3.5 ชม. + มีใบแจ้งฯ 12:00 เรียบร้อย -> ไม่ต้องแจ้งเตือน
+    ws_a.append(['6022', 'มานะ มีใบแจ้งแล้ว', 'Staff 1856', '04/12/2026', '07:33',
+                 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม. / มีใบแจ้งฯ', '07:33', '07:33', '08:00', '07:30', '08:00', '12:00', None, None, None, '=IF(O5=0,0,O5-1)'])
+    # 6023: ลาเต็มวันแบบไม่ได้รับค่าจ้าง (ช่อง P = 'อ') -> ไม่ต้องแจ้งเตือน
+    ws_a.append(['6023', 'ปิติ ลาเต็มวันไม่รับค่าจ้าง', 'Staff 1856', '04/12/2026', '',
+                 'ลาโดยไม่ได้รับค่าจ้าง', '', '', '', '', 'ไม่ได้แสกน', 'ไม่ได้แสกน', None, None, None, 'อ'])
+
+    res_a = analyze_attendance_anomalies(wb_anom)
+    amap = {a['emp_id']: a for a in res_a['anomalies']}
+    assert '6013' in amap, f"6013 must be flagged as missing checkout (waiting for slip)! Got {list(amap.keys())}"
+    assert amap['6013']['category'] == 'missing_punch' and amap['6013']['item'] == 'ลืมสแกนออก'
+    assert '08:00' in amap['6013']['note'] and 'รอใบแจ้งฯ' in amap['6013']['note']
+
+    assert '6020' in amap, f"6020 must be flagged as missing checkin! Got {list(amap.keys())}"
+    assert amap['6020']['category'] == 'missing_punch' and amap['6020']['item'] == 'ลืมสแกนเข้า'
+
+    for ok_id in ['6021', '6022', '6023']:
+        assert ok_id not in amap, f"{ok_id} must NOT be flagged, got {amap.get(ok_id)}"
+
+    # 4. ทดสอบใบแจ้งการมาทำงานร่วมกับลาไม่รับค่าจ้างไม่เต็มวัน (รันพร้อมกันในรอบเดียว)
+    wb_slip = openpyxl.Workbook()
+    ws_s = wb_slip.active
+    ws_s.title = "04.12.26"
+    for col_idx, h_text in headers:
+        ws_s.cell(1, col_idx).value = h_text
+
+    # 6013: เข้า 07:33, ลาบ่ายไม่รับค่าจ้าง 3.5 ชม., ยื่นใบแจ้งออก 12:00 -> Check-Out ต้องเป็น 12:00 (ได้ 4.0 ชม. 08:00-12:00) และ F รวมทั้งลา+ใบแจ้ง
+    ws_s.append(['6013', 'ธีรศักดิ์ มีอุดร', 'Staff 1856', '04/12/2026', '07:33',
+                 None, '07:33', '07:33', '08:00', '07:30', f_in_pat.format(r=2), f_out_pat.format(r=2), None, None, None, '=IF(O2=0,0,O2-1)'])
+    # 6030: ลาเช้าไม่รับค่าจ้าง 2 ชม., สแกนออก 16:35, ยื่นใบแจ้งเข้า 09:30 -> Check-in ต้องเป็น 09:30 (ห้ามลดเป็น 07:30)
+    ws_s.append(['6030', 'ทดสอบ ใบแจ้งเข้าสายไม่รับค่าจ้าง', 'Staff 1856', '04/12/2026', '16:35',
+                 None, '16:35', '16:35', '17:00', '16:30', f_in_pat.format(r=3), f_out_pat.format(r=3), None, None, None, '=IF(O3=0,0,O3-1)'])
+    # 6031: ลาเช้าไม่รับค่าจ้าง 4.5 ชม., สแกนออก 16:35, ยื่นใบแจ้งเข้าบ่าย 13:00 -> ต้องลง Check-in (K4) = 13:00 (ไม่ถูกข้ามเพราะมีสแกนเย็น)
+    ws_s.append(['6031', 'ทดสอบ ใบแจ้งเข้าบ่าย1300', 'Staff 1856', '04/12/2026', '16:35',
+                 None, '16:35', '16:35', '17:00', '16:30', f_in_pat.format(r=4), f_out_pat.format(r=4), None, None, None, '=IF(O4=0,0,O4-1)'])
+
+    leaves_combo = [
+        {'emp_id': '6013', 'emp_raw': 'A06013 นายธีรศักดิ์ มีอุดร', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 3.5, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+        {'emp_id': '6030', 'emp_raw': 'A06030 ทดสอบ ใบแจ้งเข้าสายไม่รับค่าจ้าง', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 2.0, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+        {'emp_id': '6031', 'emp_raw': 'A06031 ทดสอบ ใบแจ้งเข้าบ่าย1300', 'date': dt,
+         'leave_type_raw': 'ลาโดยไม่ได้รับค่าจ้าง - Unpaid Leave', 'is_partial': True, 'hours': 4.5, 'start_time_raw': '2026-12-04 To 2026-12-04'},
+    ]
+    slips_combo = [
+        {'emp_id': '6013', 'emp_raw': 'A06013 นายธีรศักดิ์ มีอุดร', 'date': dt,
+         'target_col': 'M', 'target_time': calculate_checkout_time('12:00'), 'orig_time': '12:00'},
+        {'emp_id': '6030', 'emp_raw': 'A06030 ทดสอบ ใบแจ้งเข้าสายไม่รับค่าจ้าง', 'date': dt,
+         'target_col': 'L', 'target_time': time(7, 30), 'orig_time': '09:30'},
+        {'emp_id': '6031', 'emp_raw': 'A06031 ทดสอบ ใบแจ้งเข้าบ่าย1300', 'date': dt,
+         'target_col': 'M', 'target_time': calculate_checkout_time('13:00'), 'orig_time': '13:00'},
+    ]
+    _, items_s = evaluate_all_records(wb_slip, {dt: "04.12.26"}, leaves_combo, slips_combo)
+    att_items = {it['emp_id']: it['cell_updates'] for it in items_s if it['type'] == 'แจ้งเวลา'}
+
+    assert att_items['6013'].get('L2') == time(12, 0), f"6013 slip 12:00 must set L2=12:00 (not 16:30), got {att_items['6013']}"
+    assert att_items['6013'].get('F2') == 'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม. / มีใบแจ้งฯ', f"F2 must preserve leave + slip: {att_items['6013']}"
+    assert abs(calculate_net_work_hours(8.0, 12.0) - 4.0) < 1e-6  # เช้า 08:00 - 12:00 = 4.0 ชม.
+
+    assert att_items['6030'].get('K3') == time(9, 30), f"6030 slip 09:30 must set K3=09:30 (not 07:30), got {att_items['6030']}"
+    assert att_items['6030'].get('F3') == 'ลาโดยไม่ได้รับค่าจ้าง 2 ชม. / มีใบแจ้งฯ'
+
+    assert att_items['6031'].get('K4') == time(13, 0), f"6031 slip 13:00 must redirect to K4=13:00, got {att_items['6031']}"
+    assert att_items['6031'].get('F4') == 'ลาโดยไม่ได้รับค่าจ้าง 4.5 ชม. / มีใบแจ้งฯ'
+
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -1475,4 +1659,5 @@ if __name__ == "__main__":
     test_after_midnight_checkout_until_0400()
     test_cross_day_overnight_transfer_next_sheet()
     test_safe_excel_backup_and_ooxml_drawing_integrity()
+    test_unpaid_partial_leave_no_time_embed_and_slip_flow()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")
