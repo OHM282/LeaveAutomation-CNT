@@ -86,9 +86,18 @@ from fluent_ui import (
     OverwriteConfirmationDialog,
     GameSplashScreen
 )
+from period_engine import (
+    SHIFT_OPTIONS,
+    GRACE_OPTIONS,
+    parse_flexible_date,
+    inspect_workbook_workflow_status,
+    setup_new_period_in_workbook,
+    toggle_audit_highlight_in_workbook,
+)
+from guided_wizard import GuidedWizardFrame
 
 # ข้อมูลเวอร์ชันและการอัปเดต (Auto-Update Configuration - GitHub + Google Drive)
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.6.0"
 
 # -------------------------------------------------------------
 # ตัวช่วยจัดการไอคอนนาฬิกา & พาธไฟล์ (Clock Icon & Path Helpers)
@@ -206,6 +215,17 @@ def shape_thai_text(text):
     while i < n:
         c = chars[i]
         code = ord(c)
+        # 0. แก้บั๊กตาราง kerning ของฟอนต์ DB Airy Std Rounded Bd สำหรับคู่ ข + ึ (กว้างผิดปกติ 266px -> ใช้ PUA U+F703 กว้าง 11px ปกติ)
+        if code == 0x0E02 and i + 1 < n and ord(chars[i+1]) == 0x0E36:
+            out.append(c)
+            out.append(chr(0xF703))
+            if i + 2 < n and ord(chars[i+2]) in TONE_LEVEL2:
+                out.append(chr(TONE_LEVEL2[ord(chars[i+2])]))
+                i += 3
+                continue
+            i += 2
+            continue
+
         # 1. พยัญชนะหางยาว (ป ฝ ฟ ฬ) + สระบน หรือ วรรณยุกต์
         if code in TALL_CONSONANTS and i + 1 < n:
             next_code = ord(chars[i+1])
@@ -480,6 +500,43 @@ def center_window(window, width, height, parent=None):
         _tk.Wm.geometry(window, f"{phys_w}x{phys_h}{x:+d}{y:+d}")
     else:
         window.geometry(f"{width_log}x{height_log}+{x}+{y}")
+
+
+def bring_dialog_to_front(win, parent=None):
+    """ดันหน้าต่างโมดอลขึ้นมาอยู่ด้านหน้าสุดอย่างเสถียรบน Windows / CustomTkinter (หลัง iconbitmap 200ms hook)"""
+    if not win:
+        return
+    try:
+        if parent is not None and parent.winfo_exists():
+            win.transient(parent)
+    except Exception:
+        pass
+
+    def _raise(release_topmost=False):
+        try:
+            if not win.winfo_exists():
+                return
+            if win.state() == "iconic":
+                win.deiconify()
+            if not release_topmost:
+                win.attributes("-topmost", True)
+                win.lift()
+                win.focus_force()
+            else:
+                win.lift()
+                win.attributes("-topmost", False)
+                win.lift()
+                win.focus_force()
+        except Exception:
+            pass
+
+    _raise(False)
+    try:
+        win.after(60, lambda: _raise(False))
+        win.after(260, lambda: _raise(False))
+        win.after(420, lambda: _raise(True))
+    except Exception:
+        pass
 
 
 def apply_windows_titlebar_theme(window, theme_mode="system", hex_color=None, text_color=None):
@@ -942,11 +999,7 @@ class ManualDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
@@ -1030,7 +1083,9 @@ class ManualDialog(ctk.CTkToplevel):
             hdr,
             text=title_text,
             font=ctk.CTkFont(family=self.font_family_bold, size=24),
-            text_color="#0f172a"
+            text_color="#0f172a",
+            wraplength=920,
+            justify="left"
         )
         title.pack(side="left")
 
@@ -1332,11 +1387,7 @@ class PreviewDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
@@ -1690,11 +1741,7 @@ class InspectorDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
@@ -1991,11 +2038,7 @@ class AnalyticsDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
@@ -2167,11 +2210,7 @@ class AnomalyDialog(ctk.CTkToplevel):
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
         self.load_data()
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def setup_ui(self):
@@ -2760,11 +2799,7 @@ class FingerprintImportDialog(ctk.CTkToplevel):
         # รองรับ Drag and Drop หลายไฟล์ (Native 64-bit Engine)
         self._enable_drag_and_drop()
 
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def _enable_drag_and_drop(self):
@@ -3269,6 +3304,7 @@ class UpdateDialog(ctk.CTkToplevel):
         self.icon_path = icon_path
         self.on_source_save = on_source_save
         self.font_family = DEFAULT_UI_FONT
+        self.font_family_bold = DEFAULT_UI_FONT_BOLD
 
         self.release_data = None
         self.is_downloading = False
@@ -3286,11 +3322,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
         self.setup_ui()
         apply_windows_titlebar_theme(self, getattr(parent, 'theme_mode', 'light'))
-        self.transient(self.parent)
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        bring_dialog_to_front(self, self.parent)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         # เริ่มตรวจสอบเวอร์ชันอัตโนมัติเมื่อเปิดหน้าต่าง
@@ -4347,9 +4379,26 @@ class ModernCustomTkinterApp:
         )
         self.lbl_company.pack(anchor="w", pady=(1, 0))
 
-        # 1.2 ฝั่งขวา: แถบควบคุมระบบ & ปรับสเกลตัวอักษร & Adaptive Theme
+        # 1.2 ฝั่งขวา: สลับโหมดง่าย/โหมดเต็ม + อัปเดต + Adaptive Theme
         utility_box = ctk.CTkFrame(header_top, fg_color="transparent")
         utility_box.grid(row=0, column=1, sticky="e", padx=(0, 18), pady=6)
+
+        self.ui_mode = "pro"
+        self.seg_ui_mode = ctk.CTkSegmentedButton(
+            utility_box,
+            values=["🧭 โหมดง่าย", "⚙️ โหมดเต็ม"],
+            font=ctk.CTkFont(family=self.font_family_bold, size=15, weight="bold"),
+            height=38,
+            corner_radius=19,
+            selected_color=("#2563EB", "#2563EB"),
+            selected_hover_color=("#1D4ED8", "#1D4ED8"),
+            unselected_color=("#E2E8F0", "#1E293B"),
+            unselected_hover_color=("#CBD5E1", "#334155"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self.on_ui_mode_changed
+        )
+        self.seg_ui_mode.set("⚙️ โหมดเต็ม")
+        self.seg_ui_mode.pack(side="left", padx=(0, 8))
 
         self.btn_update = ctk.CTkButton(
             utility_box,
@@ -4365,13 +4414,13 @@ class ModernCustomTkinterApp:
         )
         self.btn_update.pack(side="left", padx=(0, 6))
 
-                # สวิตช์สลับธีมแบบ Segmented Button มนเนียน ไร้กรอบเหลี่ยม ไม่แหว่ง (Apple / Fluent Design)
+        # สวิตช์สลับธีมแบบ Segmented Button มนเนียน ไร้กรอบเหลี่ยม ไม่แหว่ง (Apple / Fluent Design)
         self.seg_theme = ctk.CTkSegmentedButton(
             utility_box,
             values=["💻 ระบบ", "☀️ สว่าง", "🌙 มืด"],
             font=ctk.CTkFont(family=self.font_family_bold, size=15, weight="bold"),
-            height=34,
-            corner_radius=17,
+            height=38,
+            corner_radius=19,
             selected_color=("#FFFFFF", "#334155"),
             selected_hover_color=("#F1F5F9", "#475569"),
             unselected_color=("#E2E8F0", "#1E293B"),
@@ -4383,22 +4432,22 @@ class ModernCustomTkinterApp:
 
         # (100% / 115% / 125% removed - single fixed Word 100% calibration)
 
-                # =============================================================
+        # =============================================================
         # TIER 2: แถบนำทาง Bento Dock ระดับพรีเมียม (Floating Liquid Glass Dock)
         # =============================================================
-        header_nav_bar = ctk.CTkFrame(
+        self.header_nav_bar = ctk.CTkFrame(
             self.root,
             corner_radius=0,
             fg_color=self.color_subtle_surface,
             border_width=0,
             height=46
         )
-        header_nav_bar.grid(row=1, column=0, sticky="ew")
-        header_nav_bar.grid_columnconfigure(0, weight=1)
+        self.header_nav_bar.grid(row=1, column=0, sticky="ew")
+        self.header_nav_bar.grid_columnconfigure(0, weight=1)
 
         # Bento Dock Container (ทรง Glass Pill ลอยตัว สไตล์ Modern Bento)
         nav_dock = ctk.CTkFrame(
-            header_nav_bar,
+            self.header_nav_bar,
             fg_color=("#F1F5F9", "#111827"),
             corner_radius=14,
             border_width=1.5,
@@ -4434,8 +4483,12 @@ class ModernCustomTkinterApp:
             btn.pack(side="left", padx=3, pady=3)
             add_tooltip(btn, tip)
 
-        add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุดผ่าน Google Drive")
+        add_tooltip(self.seg_ui_mode, "สลับระหว่าง 'โหมดง่าย (ทีละขั้นแบบเล่นเกม)' สำหรับผู้ใหญ่ กับ 'โหมดเต็ม (ครบทุกเครื่องมือ)'")
+        add_tooltip(self.btn_update, "ตรวจสอบและอัปเดตโปรแกรมเป็นเวอร์ชันล่าสุด (GitHub + Google Drive)")
         add_tooltip(self.seg_theme, "สลับโหมดการแสดงผล (ระบบ Windows • สว่าง Light • มืด Dark)")
+
+        # สร้างโครงโหมดง่าย 6 ด่าน (ซ่อนไว้จนกว่าจะเลือกโหมดง่าย)
+        self.guided_wizard = GuidedWizardFrame(self.root, self)
         
         # -------------------------------------------------------------
         # 2. พื้นที่หลัก: Microsoft Fluent 2 Balanced Bento Workspace (ขนาดตัวหนังสือใหญ่เดิม คมชัด สบายตา)
@@ -5754,6 +5807,9 @@ class ModernCustomTkinterApp:
         self.skip_anomaly_sunday = bool(settings.get("skip_anomaly_sunday", True))
         self.skip_anomaly_holiday = bool(settings.get("skip_anomaly_holiday", True))
 
+        saved_ui_mode = str(settings.get("ui_mode", "pro")).lower()
+        self.set_ui_mode(saved_ui_mode if saved_ui_mode in ("guided", "pro") else "pro", save=False)
+
         self._refresh_file_ui()
 
     def save_current_settings(self):
@@ -5781,9 +5837,52 @@ class ModernCustomTkinterApp:
             "skip_anomaly_holiday": getattr(self, "skip_anomaly_holiday", True),
             "col_config": self.get_column_config(),
             "font_scale": self.font_scale_var.get() if hasattr(self, 'font_scale_var') else "100%",
-            "theme_mode": getattr(self, "theme_mode", "light")
+            "theme_mode": getattr(self, "theme_mode", "light"),
+            "ui_mode": getattr(self, "ui_mode", "pro"),
         }
         save_app_settings(data)
+
+    def on_ui_mode_changed(self, val):
+        mode = "guided" if "ง่าย" in str(val) else "pro"
+        self.set_ui_mode(mode, save=True)
+        label = "โหมดง่าย (ทีละขั้น 6 ด่าน)" if mode == "guided" else "โหมดเต็ม"
+        self.show_toast(f"สลับเป็น {label} เรียบร้อย", "info")
+
+    def set_ui_mode(self, mode, save=True):
+        """สลับหน้าจอระหว่าง 'โหมดง่าย (ทีละขั้นสำหรับผู้ใหญ่)' และ 'โหมดเต็ม' โดยคงไฟล์ที่เลือกไว้ครบ"""
+        self.ui_mode = "guided" if mode == "guided" else "pro"
+        if hasattr(self, "seg_ui_mode"):
+            try:
+                self.seg_ui_mode.set("🧭 โหมดง่าย" if self.ui_mode == "guided" else "⚙️ โหมดเต็ม")
+                self._update_segmented_button_colors(self.seg_ui_mode, "🧭 โหมดง่าย" if self.ui_mode == "guided" else "⚙️ โหมดเต็ม")
+            except Exception:
+                pass
+
+        if self.ui_mode == "guided":
+            try:
+                self.header_nav_bar.grid_remove()
+                self.split_container.grid_remove()
+                self.guided_wizard.grid(row=1, column=0, rowspan=2, sticky="nsew")
+                self.guided_wizard.refresh_status(auto_jump=False)
+            except Exception:
+                pass
+        else:
+            try:
+                self.guided_wizard.grid_remove()
+                self.header_nav_bar.grid(row=1, column=0, sticky="ew")
+                self.split_container.grid(row=2, column=0, sticky="nsew", padx=14, pady=(6, 4))
+            except Exception:
+                pass
+
+        if save:
+            self.save_current_settings()
+
+    def _refresh_guided_wizard(self):
+        if hasattr(self, "guided_wizard") and self.guided_wizard and getattr(self, "ui_mode", "pro") == "guided":
+            try:
+                self.guided_wizard.refresh_status(auto_jump=False)
+            except Exception:
+                pass
 
     def on_theme_mode_changed(self, val):
         """จัดการเมื่อผู้ใช้เปลี่ยนโหมดธีม [💻 ระบบ | ☀️ สว่าง | 🌙 มืด]"""
@@ -5811,6 +5910,11 @@ class ModernCustomTkinterApp:
             ctk.set_appearance_mode("Dark")
         else:
             ctk.set_appearance_mode("Light")
+        if hasattr(self, "guided_wizard") and self.guided_wizard:
+            try:
+                self.guided_wizard.apply_theme()
+            except Exception:
+                pass
 
         apply_windows_titlebar_theme(self.root, mode)
         self._refresh_theme_ui()
@@ -5979,7 +6083,10 @@ class ModernCustomTkinterApp:
     # -------------------------------------------------------------
 
     def open_updater(self):
-        UpdateDialog(
+        if hasattr(self, 'update_dialog') and self.update_dialog and self.update_dialog.winfo_exists():
+            bring_dialog_to_front(self.update_dialog, self.root)
+            return
+        self.update_dialog = UpdateDialog(
             self.root,
             current_version=APP_VERSION,
             gdrive_source=self.gdrive_source,
@@ -6056,15 +6163,7 @@ class ModernCustomTkinterApp:
     def open_fingerprint_importer(self):
         """เปิดหน้าต่างนำเข้าเวลาสแกนนิ้วอัตโนมัติ (Batch Fingerprint Importer) ไม่ให้หน้าต่างซ่อนด้านหลัง"""
         if hasattr(self, 'fingerprint_dialog') and self.fingerprint_dialog and self.fingerprint_dialog.winfo_exists():
-            try:
-                if self.fingerprint_dialog.state() == "iconic":
-                    self.fingerprint_dialog.deiconify()
-            except Exception:
-                pass
-            self.fingerprint_dialog.attributes("-topmost", True)
-            self.fingerprint_dialog.lift()
-            self.fingerprint_dialog.focus_force()
-            self.root.after(150, lambda: self.fingerprint_dialog.attributes("-topmost", False) if (hasattr(self, 'fingerprint_dialog') and self.fingerprint_dialog and self.fingerprint_dialog.winfo_exists()) else None)
+            bring_dialog_to_front(self.fingerprint_dialog, self.root)
             return
 
         main_file = self.txt_main.get().strip()
@@ -6082,6 +6181,7 @@ class ModernCustomTkinterApp:
             if main_file and os.path.exists(main_file):
                 self.update_stepper(1, True)
                 self.on_file_changed()
+            self._refresh_guided_wizard()
 
         self.fingerprint_dialog = FingerprintImportDialog(
             parent=self.root,
@@ -6095,15 +6195,7 @@ class ModernCustomTkinterApp:
         """เปิดหน้าต่างระบบซิงค์ข้อมูลคลาวด์ CNTIWEB อัตโนมัติ (1-Click Sync) ป้องกันการเปิดซ้ำ บัคค้าง และดึงหน้าต่างขึ้นมาด้านหน้าเสมอ"""
         try:
             if hasattr(self, 'cntiweb_dialog') and self.cntiweb_dialog and self.cntiweb_dialog.winfo_exists():
-                try:
-                    if self.cntiweb_dialog.state() == "iconic":
-                        self.cntiweb_dialog.deiconify()
-                except Exception:
-                    pass
-                self.cntiweb_dialog.attributes("-topmost", True)
-                self.cntiweb_dialog.lift()
-                self.cntiweb_dialog.focus_force()
-                self.root.after(150, lambda: self.cntiweb_dialog.attributes("-topmost", False) if (hasattr(self, 'cntiweb_dialog') and self.cntiweb_dialog and self.cntiweb_dialog.winfo_exists()) else None)
+                bring_dialog_to_front(self.cntiweb_dialog, self.root)
                 return
 
             main_file = self.txt_main.get().strip() if hasattr(self, 'txt_main') else None
@@ -6120,6 +6212,7 @@ class ModernCustomTkinterApp:
                 self.show_toast("ซิงค์ข้อมูลจาก CNTIWEB สำเร็จเรียบร้อย!", "success")
                 self.update_workflow_stepper()
                 self._refresh_file_ui()
+                self._refresh_guided_wizard()
                 
             self.cntiweb_dialog = CNTIWEBSyncDialog(
                 parent=self.root,
@@ -6148,15 +6241,7 @@ class ModernCustomTkinterApp:
 
     def open_analytics(self):
         if hasattr(self, 'analytics_dialog') and self.analytics_dialog and self.analytics_dialog.winfo_exists():
-            try:
-                if self.analytics_dialog.state() == "iconic":
-                    self.analytics_dialog.deiconify()
-            except Exception:
-                pass
-            self.analytics_dialog.attributes("-topmost", True)
-            self.analytics_dialog.lift()
-            self.analytics_dialog.focus_force()
-            self.root.after(150, lambda: self.analytics_dialog.attributes("-topmost", False) if (hasattr(self, 'analytics_dialog') and self.analytics_dialog and self.analytics_dialog.winfo_exists()) else None)
+            bring_dialog_to_front(self.analytics_dialog, self.root)
             return
 
         main_file = self.txt_main.get().strip()
@@ -6531,6 +6616,7 @@ class ModernCustomTkinterApp:
                 self.progress_bar.set(1.0)
                 self.lbl_progress_status.configure(text="✅ บันทึกข้อมูลลงไฟล์ STAFF TIME เสร็จสมบูรณ์ (100%)", text_color=self.color_emerald)
                 self.update_workflow_stepper()
+                self._refresh_guided_wizard()
                 if out_file:
                     self.btn_open_folder.configure(state="normal")
                 if rep_file:

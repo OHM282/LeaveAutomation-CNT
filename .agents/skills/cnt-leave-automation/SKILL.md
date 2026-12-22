@@ -31,6 +31,8 @@ description: >-
   - Parsers: `parse_approval_records`, `parse_attendance_records`
   - Core engine: `evaluate_all_records`, `simulate_all_changes`, `process_all_files`, `get_project_analytics`, `get_employee_details`
   - Anomaly engine: `analyze_attendance_anomalies`, `populate_unrecorded_sheet_in_workbook`, `fill_unrecorded_sheet`
+- **`period_engine.py`** — Pure-Python replacement for Excel VBA `SetupNewPeriod` & `ToggleMissingDataHighlight` (`inspect_workbook_workflow_status`, `setup_new_period_in_workbook`, `toggle_audit_highlight_in_workbook` — zero `MsgBox` hang, zero BE/CE locale bug, full Safe Staging + `Backup_STAFF_TIME\`)
+- **`guided_wizard.py`** — 6-Stage Senior Game-like Guided Wizard (`GuidedWizardFrame` — `[ 🧭 โหมดง่าย | ⚙️ โหมดเต็ม ]` toggle persisted in `settings.json`, Smart Auto-Detect & Skip)
 - **`cntiweb_sync.py` / `cntiweb_dialog.py`** — CNTIWEB online sync (`HR_Leaved/list_cashier` & `HR_work_time/repost2`)
 - **`auto_updater.py`** — Dual-channel auto-updater (GitHub Releases + Google Drive with automatic fallback)
 - **`fluent_ui.py`** — Microsoft Fluent 2 / Apple Soft Light design tokens, `SmartFileCard`, `ActivityHistoryDialog`, `GameSplashScreen`

@@ -1,11 +1,11 @@
 {
-  "version": "1.5.3",
-  "tag_name": "v1.5.3",
-  "release_name": "CNT Leave Automation v1.5.3",
+  "version": "1.6.0",
+  "tag_name": "v1.6.0",
+  "release_name": "CNT Leave Automation v1.6.0",
   "published_at": "2026-12-22",
   "file_name": "LeaveAutomation.zip",
   "file_id": "1CeXTUFmBptL2zfhO69u6-asNuYD1DMlC",
-  "file_size": 57307403,
-  "sha256": "c3e006d7df6fd080efe2866a993ac69d277f31bf237b74bc16142c26286e3ac1",
-  "changelog": "- อัปเกรดสูตรช่อง Total รุ่นเก่า (=IF(O2=0, 0, O2-1) / =+P2-1) เป็นสูตรหักพักเที่ยงตามช่วงเวลาจริง 12:00–13:00 น. อัตโนมัติทั้งชีตรายวันและชีต DEMO (เคสออกเที่ยง 08:00–12:00 ได้ 4.00 ชม.)\n- ลดขนาดไฟล์ LeaveAutomation.exe จาก 145.5 MB เหลือ 55.1 MB (-62%) โหลดอัปเดตเร็วขึ้นหลายเท่า\n- แยกโมดูลโครงสร้างหลัก (time_rules.py, excel_engine.py, leave_processor.py) พร้อมสร้าง Project Skill และสคริปต์ release.ps1\n- ขัดเกลา UI ฟอนต์เดียวอ่านสบายตาสำหรับผู้ใหญ่ (ขยายฟอนต์ UpdateDialog, ปุ่ม >= 38–40px, Toast อ่านชัดขึ้น และอัปเดตคู่มือ ManualDialog)"
+  "file_size": 57348912,
+  "sha256": "451cccce7b8220fd267e338c0110a1eafcec3302b11153f2eb3d1b99d3e7135e",
+  "changelog": "- เพิ่ม 'โหมดง่ายทีละขั้น (โหมดคนแก่ 6 ด่าน)' รวมงานทั้งหมดไว้ในโปรแกรมเดียวเหมือนเล่นเกม: เลือกไฟล์ -> ตั้งงวดใหม่ -> สแกนนิ้ว -> ดึงวันลา/ใบแจ้ง -> ประมวลผล -> ตรวจผล & เปิดไฟล์ พร้อมตรวจสถานะอัตโนมัติและกดข้ามด่านที่ทำแล้วได้ (สลับกลับโหมดเต็มได้ 1 คลิกที่มุมบนขวา)\n- ยก SetupNewPeriod และ ToggleMissingDataHighlight มาทำงานด้วย Pure Python 100% (period_engine.py): ไม่มี MsgBox ค้าง ไม่เพี้ยน พ.ศ./ค.ศ. ตามเครื่อง Windows และผ่าน Safe Staging + Backup_STAFF_TIME ทุกครั้ง\n- แก้บั๊กปุ่มอัปเดตและหน้าต่างโมดอลซ่อนอยู่ด้านหลังหน้าต่างหลัก (เพิ่ม bring_dialog_to_front + แก้ UpdateDialog font_family_bold)\n- แก้บั๊กสระไทยคำว่า 'ขึ้น' มีช่องว่างขาดในฟอนต์ DB Airy Std Rounded Bd (ข + ึ -> U+F703)"
 }

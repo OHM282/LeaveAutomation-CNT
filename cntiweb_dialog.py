@@ -186,10 +186,26 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
         # อนุญาตให้ย่อ-ขยายหน้าต่างได้อย่างอิสระ และแสดงปุ่ม Maximize บน Title Bar ของ Windows
         self.resizable(True, True)
         self.is_maximized = False
-        self.attributes("-topmost", True)
-        self.lift()
-        self.focus_force()
-        self.after(150, lambda: self.attributes("-topmost", False) if self.winfo_exists() else None)
+        self.transient(self.parent)
+        def _raise_front(release=False):
+            try:
+                if not self.winfo_exists():
+                    return
+                if not release:
+                    self.attributes("-topmost", True)
+                    self.lift()
+                    self.focus_force()
+                else:
+                    self.lift()
+                    self.attributes("-topmost", False)
+                    self.lift()
+                    self.focus_force()
+            except Exception:
+                pass
+        _raise_front(False)
+        self.after(60, lambda: _raise_front(False))
+        self.after(260, lambda: _raise_front(False))
+        self.after(420, lambda: _raise_front(True))
         self.protocol("WM_DELETE_WINDOW", self._on_safe_close)
 
     def _toggle_maximize(self):
@@ -268,7 +284,7 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
 
         badge_v = ctk.CTkLabel(
             badge_box,
-            text="v1.5.3 CLOUD",
+            text="v1.6.0 CLOUD",
             font=self.font_body_bold,
             fg_color=("#E0F2FE", "#075985"),
             text_color=self.color_primary,

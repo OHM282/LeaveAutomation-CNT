@@ -60,6 +60,7 @@ Write-Host "[1/6] Pre-flight OK: APP_VERSION == $Version" -ForegroundColor Green
 Write-Host "[2/6] Running syntax check & full test suite..." -ForegroundColor Cyan
 $pyFiles = @(
     "time_rules.py", "excel_engine.py", "leave_processor.py",
+    "period_engine.py", "guided_wizard.py",
     "app.py", "cntiweb_sync.py", "cntiweb_dialog.py",
     "fluent_ui.py", "auto_updater.py", "test_rules.py"
 ) | Where-Object { Test-Path (Join-Path $RepoRoot $_) }
@@ -162,6 +163,7 @@ if ($DryRun) {
 Write-Host "[5/6] Staging release files, committing, and pushing to origin/main..." -ForegroundColor Cyan
 $stageTargets = @(
     "time_rules.py", "excel_engine.py", "leave_processor.py",
+    "period_engine.py", "guided_wizard.py",
     "app.py", "cntiweb_sync.py", "cntiweb_dialog.py", "fluent_ui.py", "auto_updater.py",
     "test_rules.py", "LeaveAutomation.spec", "release.ps1",
     ".gitignore", "CHANGELOG.md", "RELEASE_NOTES.md", "version.json",

@@ -20,6 +20,8 @@ hiddenimports = [
     'time_rules',
     'excel_engine',
     'leave_processor',
+    'period_engine',
+    'guided_wizard',
     'cntiweb_sync',
     'cntiweb_dialog',
     'xlrd',

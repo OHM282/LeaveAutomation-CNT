@@ -1717,6 +1717,119 @@ def test_upgrade_legacy_total_formulas_and_demo():
     assert ws_old['Q3'].value == 'ป'
 
 
+def test_thai_kerning_and_period_engine_v160():
+    """
+    ทดสอบฟีเจอร์และบั๊กฟิกซ์ v1.6.0:
+    1. shape_thai_text แก้บั๊ก kerning คู่ ข + ึ ในฟอนต์ DB Airy Std Rounded Bd (ใช้ PUA U+F703 แทนไม่ให้มีช่องว่างขาด)
+    2. parse_flexible_date รองรับทั้ง ค.ศ. และ พ.ศ. โดยไม่ขึ้นกับ Windows Regional Settings
+    3. setup_new_period_in_workbook สร้างชีต 14 วันจาก DEMO, อัปเดตสูตรกะ+ผ่อนผัน+Total หักพักเที่ยงจริง,
+       คงค่าคีย์มือของพนักงาน HO ใน Hours, ล้างเลขสัปดาห์ที่ 3, และสร้าง Backup_STAFF_TIME
+    4. inspect_workbook_workflow_status และ toggle_audit_highlight_in_workbook (ON เหลือง/ฟ้า -> OFF คืนสี)
+    """
+    import os, shutil, tempfile, openpyxl
+    from app import shape_thai_text
+    from period_engine import (
+        parse_flexible_date,
+        setup_new_period_in_workbook,
+        inspect_workbook_workflow_status,
+        toggle_audit_highlight_in_workbook,
+        _get_cell_rgb_hex,
+    )
+    from excel_engine import verify_excel_package_integrity
+
+    # 1. Thai ข + ึ kerning fix
+    shaped = shape_thai_text("ถึงขึ้นอัตโนมัติ?")
+    assert "\u0e02\uf703\uf714" in shaped, f"Expected ข+F703+F714 in shaped text, got {repr(shaped)}"
+
+    # 2. Flexible BE/CE date parser
+    assert parse_flexible_date("29/11/2569") == date(2026, 11, 29)
+    assert parse_flexible_date("29/11/2026") == date(2026, 11, 29)
+    assert parse_flexible_date("2026-12-12") == date(2026, 12, 12)
+    assert parse_flexible_date("12.12.69") == date(2026, 12, 12)
+
+    # 3. สร้างจำลองไฟล์ STAFF TIME ที่มี WK, Hours, DEMO และชีตเก่า 1 ใบ
+    tmp_dir = tempfile.mkdtemp(prefix="cnt_v160_period_")
+    try:
+        fp = os.path.join(tmp_dir, "STAFF_TIME_TEST.xlsx")
+        wb = openpyxl.Workbook()
+        ws_wk = wb.active
+        ws_wk.title = "WK1-2.1856"
+        ws_wk["T5"] = "15/11/2026 - 28/11/2026"
+        ws_wk["AC3"] = "Normal (07:30 - 16:30)"
+        ws_wk["AF3"] = "ตรงเวลา (0 นาที)"
+        # Employee rows 10-12
+        ws_wk["A10"] = 1; ws_wk["B10"] = "A06013"; ws_wk["C10"] = "นายธีรศักดิ์"
+        ws_wk["A11"] = 2; ws_wk["B11"] = "A05001"; ws_wk["C11"] = "นายเอชโอ สำนักงานใหญ่"
+        ws_wk["A12"] = 3; ws_wk["B12"] = "A05002"; ws_wk["C12"] = "น.ส.ทำงานที่บ้าน"
+
+        ws_hrs = wb.create_sheet("Hours")
+        ws_hrs["A3"] = "No"; ws_hrs["B3"] = "ID"; ws_hrs["AD3"] = "Policy"
+        ws_hrs["A4"] = 1; ws_hrs["B4"] = "A06013"; ws_hrs["AD4"] = "Normal"
+        ws_hrs["A5"] = 2; ws_hrs["B5"] = "A05001"; ws_hrs["AD5"] = "HO"; ws_hrs["G5"] = 8.0  # คีย์มือ HO ต้องไม่ถูกลบ!
+        ws_hrs["A6"] = 3; ws_hrs["B6"] = "A05002"; ws_hrs["AD6"] = "WFH"
+
+        ws_demo = wb.create_sheet("DEMO")
+        headers = [
+            (1, 'AC-No'), (2, 'Name'), (3, 'Department'), (4, 'Date'), (5, 'Time'),
+            (7, 'Left'), (8, 'Right'), (9, 'Time-In'), (10, 'Time-Out'),
+            (11, 'Check-in'), (12, 'Check-Out'), (16, 'Total')
+        ]
+        for c, h in headers:
+            ws_demo.cell(1, c).value = h
+        for r in range(2, 6):
+            ws_demo.cell(r, 7).value = f'=LEFT(E{r},5)'
+            ws_demo.cell(r, 8).value = f'=RIGHT(E{r},5)'
+            ws_demo.cell(r, 9).value = '=IF(G2="","",G2)'
+            ws_demo.cell(r, 16).value = f'=IF(O{r}=0, 0, O{r}-1)'
+
+        ws_old_day = wb.create_sheet("15.11.26")
+        ws_old_day["A1"] = "AC-No"
+        wb.save(fp)
+        wb.close()
+
+        res = setup_new_period_in_workbook(fp, "29/11/2569", "12/12/2026", "TANK (07:00 - 16:00)", "สายได้ 5 นาที")
+        assert res["success"] is True, res
+        assert res["days_count"] == 14
+        assert res.get("backup_file") and os.path.exists(res["backup_file"])
+        ok_pkg, msg_pkg = verify_excel_package_integrity(fp)
+        assert ok_pkg is True, msg_pkg
+
+        wb2 = openpyxl.load_workbook(fp, data_only=False)
+        assert "15.11.26" not in wb2.sheetnames
+        assert "29.11.26" in wb2.sheetnames and "12.12.26" in wb2.sheetnames
+        assert wb2["WK1-2.1856"]["T5"].value == "29/11/2026 - 12/12/2026"
+        assert wb2["WK1-2.1856"]["C5"].value == "Nov - Dec 2026"
+        assert wb2["WK1-2.1856"]["T7"].value == "Week 3 :"
+        assert "TIME(7,0,0)" in str(wb2["29.11.26"]["I2"].value) and "TIME(0,5,0)" in str(wb2["29.11.26"]["I2"].value)
+        assert "TIME(13,0,0)" in str(wb2["29.11.26"]["P2"].value)
+        # ค่าคีย์มือ HO ใน Hours!G5 ต้องคงอยู่ไม่ถูกเขียนทับด้วยสูตร
+        assert wb2["Hours"]["G5"].value == 8.0, f"Manual HO entry G5 was overwritten: {wb2['Hours']['G5'].value}"
+        wb2.close()
+
+        # 4. Inspect & Audit Highlight ON / OFF
+        st = inspect_workbook_workflow_status(fp)
+        assert st["daily_sheet_count"] == 14 and st["shift_text"] == "TANK (07:00 - 16:00)"
+        assert st["audit_highlight_on"] is False
+
+        r_on = toggle_audit_highlight_in_workbook(fp, mode="on")
+        assert r_on["success"] is True and r_on["state"] == "on"
+        assert r_on["missing_count"] > 0 and r_on["ho_count"] > 0
+        wb3 = openpyxl.load_workbook(fp, data_only=False)
+        # วันจันทร์ 30/11/2026 คือ col 7 (G): 6013=เหลือง, 5001(HO)=ฟ้า, 5002(WFH)=ไม่ไฮไลต์
+        assert _get_cell_rgb_hex(wb3["WK1-2.1856"].cell(10, 7)) == "FFF2CC"
+        assert _get_cell_rgb_hex(wb3["WK1-2.1856"].cell(11, 7)) == "D9E1F2"
+        assert _get_cell_rgb_hex(wb3["WK1-2.1856"].cell(12, 7)) == ""
+        wb3.close()
+
+        r_off = toggle_audit_highlight_in_workbook(fp, mode="off")
+        assert r_off["success"] is True and r_off["state"] == "off"
+        wb4 = openpyxl.load_workbook(fp, data_only=False)
+        assert _get_cell_rgb_hex(wb4["WK1-2.1856"].cell(10, 7)) == ""
+        wb4.close()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -1744,4 +1857,5 @@ if __name__ == "__main__":
     test_safe_excel_backup_and_ooxml_drawing_integrity()
     test_unpaid_partial_leave_no_time_embed_and_slip_flow()
     test_upgrade_legacy_total_formulas_and_demo()
+    test_thai_kerning_and_period_engine_v160()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")

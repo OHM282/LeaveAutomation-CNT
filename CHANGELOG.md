@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.0] - 2026-12-22 (All-in-One 6-Stage Senior Guided Mode, Pure Python SetupNewPeriod & Audit Highlight, Dialog Z-Order & Thai Font Fix)
+
+### Added
+- **โหมดง่ายทีละขั้น 6 ด่านสำหรับผู้ใหญ่ (`guided_wizard.py`, `app.py`):**
+  - เพิ่มสวิตช์สลับโหมด 1 คลิกที่มุมบนขวา `[ 🧭 โหมดง่าย | ⚙️ โหมดเต็ม ]` (จำโหมดล่าสุดไว้ใน `settings.json`)
+  - รวมงานทั้งหมดไว้ในโปรแกรมเดียวทีละด่านเหมือนเล่นเกม: `1. เลือกไฟล์` → `2. ตั้งงวดใหม่ (Setup Period)` → `3. นำเข้าสแกนนิ้ว` → `4. ดึงวันลา/ใบแจ้ง` → `5. ประมวลผล` → `6. ตรวจผล & เปิดไฟล์`
+  - ระบบตรวจสถานะอัตโนมัติ (Smart Auto-Detect): แสดงป้าย `✅ ทำแล้ว` พร้อมปุ่ม **`ข้ามด่านนี้ ⏭`** ในทุกด่านที่ทำไปแล้ว
+- **Pure Python Period & Audit Engine (`period_engine.py`):**
+  - ยกตรรกะ `SetupNewPeriod` (สร้างชีต 14–21 วันจาก `DEMO`, ตั้งกะ/ผ่อนผัน, อัปเดต `WK...` & `Hours` โดยไม่ทับค่าคีย์มือ HO และอัปเกรดสูตร `Total` หักพักเที่ยงจริง) และ `ToggleMissingDataHighlight` (ไฮไลต์ช่องขาดสีเหลือง / HO สีฟ้า) มาทำงานด้วย Python 100% — **ไม่มี `MsgBox` ค้าง, ไม่เพี้ยน พ.ศ./ค.ศ. ตามเครื่อง Windows, และผ่าน Safe Staging + `Backup_STAFF_TIME\` ทุกครั้ง**
+
+### Fixed
+- **ปุ่มอัปเดต & หน้าต่างโมดอลซ่อนอยู่ด้านหลัง (`app.py`, `cntiweb_dialog.py`):**
+  - แก้บั๊ก `UpdateDialog` ขาด `self.font_family_bold` ที่ทำให้เปิดหน้าต่างไม่สมบูรณ์และซ่อนอยู่ด้านหลังหน้าต่างหลัก
+  - เพิ่ม `bring_dialog_to_front` ดันหน้าต่างโมดอลทุกตัวขึ้นมาด้านหน้าสุดหลัง CustomTkinter `iconbitmap` 200ms hook เสมอ และกันการเปิดหน้าต่างอัปเดตซ้ำซ้อน
+- **แก้บั๊กตัวอักษรไทยคำว่า `ขึ้น` มีช่องว่างขาด (`app.py` — `shape_thai_text`):**
+  - แก้ตาราง kerning ผิดพลาดของฟอนต์ `DB Airy Std Rounded Bd` สำหรับคู่ `ข + ึ` (จากเดิมกว้าง `266px` เหลือ `11px` ปกติด้วย PUA `U+F703`) และเพิ่ม `wraplength` บนหัวข้อการ์ดใน `ManualDialog`
+
+---
+
 ## [1.5.3] - 2026-12-22 (Auto-Upgrade Total & DEMO Formulas, Modular Core, Slim EXE & Release Pipeline)
 
 ### Added & Improved
