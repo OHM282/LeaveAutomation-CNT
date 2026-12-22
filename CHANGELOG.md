@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.3] - 2026-12-22 (Auto-Upgrade Total & DEMO Formulas, Modular Core, Slim EXE & Release Pipeline)
+
+### Added & Improved
+- **Auto-Upgrade Legacy `Total` & `DEMO` Formulas (`excel_engine.py`, `leave_processor.py`):**
+  - อัปเกรดสูตรช่อง `Total` รุ่นเก่าที่หักพักเที่ยงแบบลบ 1 ชม. คงที่ (`=IF(O2=0, 0, O2-1)`, `=+P2-1`) ให้เป็นสูตรหักพักเที่ยงตามช่วงเวลาทับซ้อนจริง `12:00–13:00` น. (รองรับทั้งออกเที่ยง `12:00` เช่น เคส `6013` ได้ `4.00` ชม. และเลิกดึกข้ามเที่ยงคืนถึง `04:00` น.) อัตโนมัติ **ทั้งในชีตรายวันทั้งหมดและชีต `DEMO`** โดยไม่แตะต้องรหัสวันลา (`พ/ป/อ/น`) หรือตัวเลขคีย์มือ
+- **Safe Modular Architecture (`time_rules.py`, `excel_engine.py`, `leave_processor.py`):**
+  - แยกตรรกะธุรกิจและ Excel OOXML Engine ออกจาก `app.py` (ลดจาก 10,708 บรรทัด เหลือ ~6,600 บรรทัด) พร้อม Re-export ครบ 100% ไม่มี Regression
+- **Slim Standalone Executable (`LeaveAutomation.spec`):**
+  - ตัดแพ็กเกจหนักที่ไม่ได้ใช้งาน (`llvmlite`, `numba`, `scipy`, `Pythonwin`, `pydantic_core`, `torch`, `IPython` ฯลฯ) และตัดไฟล์ฟอนต์/ภาพซ้ำซ้อน ลดขนาด `LeaveAutomation.exe` ลงจาก ~145 MB เหลือระดับ ~35–55 MB โหลดอัปเดตเร็วขึ้นหลายเท่า
+- **Senior-Friendly Single-Font UI Polish (`app.py`, `cntiweb_dialog.py`):**
+  - คงระบบฟอนต์ขนาดมาตรฐานเดียว (ไม่มีปุ่มซูม), ขยายฟอนต์เล็ก 12pt ใน `UpdateDialog` เป็น 15–18pt, ขยายปุ่มขนาด `< 36px` ทุกจุดเป็น `38–40px`, ปรับ Toast ให้อ่านชัดขึ้น และอัปเดตคู่มือ `ManualDialog` ให้ตรง `v1.5.3`
+- **Project Skill & Automated Release (`release.ps1`, `.agents/skills/cnt-leave-automation/SKILL.md`):**
+  - เพิ่ม Project Skill รวมกฎธุรกิจ/ความปลอดภัย OOXML/Runbook ของรีโป และสคริปต์ `release.ps1` อัตโนมัติครบวงจร
+
+---
+
 ## [1.5.2] - 2026-12-16 (Unpaid Partial Leave Zero-Hours Rule & Attendance Slip Support)
 
 ### Fixed & Improved

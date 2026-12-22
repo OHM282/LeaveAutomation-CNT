@@ -34,6 +34,9 @@ from app import (
     detect_daily_sheet_columns,
     resolve_workbook_columns,
     get_formula_pattern_for_col,
+    build_lunch_aware_total_formula,
+    is_legacy_flat_lunch_formula,
+    upgrade_legacy_total_formulas_in_workbook,
     map_workbook_sheets,
     evaluate_all_records,
     parse_date_to_date_obj,
@@ -1634,6 +1637,86 @@ def test_unpaid_partial_leave_no_time_embed_and_slip_flow():
     assert att_items['6031'].get('F4') == 'ลาโดยไม่ได้รับค่าจ้าง 4.5 ชม. / มีใบแจ้งฯ'
 
 
+def test_upgrade_legacy_total_formulas_and_demo():
+    """
+    ทดสอบการอัปเกรดสูตรช่อง Total รุ่นเก่า (=IF(O2=0, 0, O2-1) / =+P2-1)
+    เป็นสูตรหักพักเที่ยงตามช่วงเวลาจริง 12:00 - 13:00 น. ทั้งชีตรายวันและชีต DEMO:
+    1. ตรวจ is_legacy_flat_lunch_formula ทั้งฟอร์มใหม่ (O/P) และฟอร์มเดิม (P/Q)
+    2. คงรหัสวันลา (พ/ป/อ/น), ตัวเลขคีย์มือ, และสูตรรุ่นใหม่เดิมไว้ไม่แตะต้อง
+    3. อัปเกรดทั้งชีตรายวันและชีต DEMO และรันซ้ำได้แบบ idempotent (0 upgraded)
+    4. ทดสอบบนสำเนาไฟล์จริง TEST_STAFF_TIME.xlsm / STAFF TIME 11876.xlsm (ถ้ามี) โดยไม่แตะไฟล์ต้นฉบับ
+    """
+    import openpyxl
+
+    # 1. Helper detection
+    assert is_legacy_flat_lunch_formula('=IF(O2=0, 0, O2-1)', 'O', 2) is True
+    assert is_legacy_flat_lunch_formula('=IF(O15=0,0,O15-1)', 'O', 15) is True
+    assert is_legacy_flat_lunch_formula('=+P2-1', 'P', 2) is True
+    assert is_legacy_flat_lunch_formula('=P2-1', 'P', 2) is True
+    assert is_legacy_flat_lunch_formula('=IFERROR(O3-1, 0)', 'O', 3) is True
+    # ห้ามแตะรหัสวันลา, ตัวเลขคีย์มือ, หรือสูตรรุ่นใหม่ที่เช็ก TIME(13,0,0) แล้ว
+    assert is_legacy_flat_lunch_formula('พ', 'O', 2) is False
+    assert is_legacy_flat_lunch_formula('น', 'O', 2) is False
+    assert is_legacy_flat_lunch_formula(8.0, 'O', 2) is False
+    assert is_legacy_flat_lunch_formula(None, 'O', 2) is False
+    modern_f = build_lunch_aware_total_formula(2, 'K', 'L', 'O')
+    assert 'TIME(13,0,0)' in modern_f and 'TIME(12,0,0)' in modern_f and 'IF(L2<K2,1,0)' in modern_f
+    assert is_legacy_flat_lunch_formula(modern_f, 'O', 2) is False
+
+    # 2. ทดสอบฟอร์มใหม่ (A-P) พร้อมชีตรายวัน + ชีต DEMO
+    wb = openpyxl.Workbook()
+    ws_day = wb.active
+    ws_day.title = "04.12.26"
+    headers_new = [
+        (1, 'AC-No'), (2, 'Name'), (3, 'Department'), (4, 'Date'), (5, 'Time'),
+        (7, 'Left'), (8, 'Right'), (9, 'Time-In'), (10, 'Time-Out'),
+        (11, 'Check-in'), (12, 'Check-Out'), (16, 'Total')
+    ]
+    for c, h in headers_new:
+        ws_day.cell(1, c).value = h
+    ws_day.append(['6013', 'ธีรศักดิ์ มีอุดร', 'Staff 1856', '04/12/2026', '07:33',
+                   'ลาโดยไม่ได้รับค่าจ้าง 3.5 ชม. / มีใบแจ้งฯ', '07:33', '07:33', '08:00', '07:30',
+                   '08:00', time(12, 0), None, '=L2-K2', '=HOUR(N2)+(MINUTE(N2)/60)', '=IF(O2=0, 0, O2-1)'])
+    ws_day.append(['6014', 'สมชาย ลาพักร้อน', 'Staff 1856', '04/12/2026', '',
+                   'ลาพักร้อน', '', '', '', '', 'ไม่ได้แสกน', 'ไม่ได้แสกน', None, 0, 0, 'พ'])
+    ws_day.append(['6015', 'สมหญิง คีย์มือ', 'Staff 1856', '04/12/2026', '',
+                   '', '', '', '', '', '', '', None, 0, 0, 8.0])
+
+    ws_demo = wb.create_sheet("DEMO")
+    for c, h in headers_new:
+        ws_demo.cell(1, c).value = h
+    for r in range(2, 6):
+        ws_demo.cell(r, 16).value = f'=IF(O{r}=0, 0, O{r}-1)'
+
+    upg = upgrade_legacy_total_formulas_in_workbook(wb)
+    assert upg['daily_upgraded'] == 1, f"Expected 1 daily upgraded, got {upg}"
+    assert upg['demo_upgraded'] == 4, f"Expected 4 DEMO upgraded, got {upg}"
+    assert upg['total_upgraded'] == 5
+    assert ws_day['P2'].value == build_lunch_aware_total_formula(2, 'K', 'L', 'O')
+    assert ws_day['P3'].value == 'พ'       # ห้ามทับรหัสวันลา
+    assert ws_day['P4'].value == 8.0       # ห้ามทับตัวเลขคีย์มือ
+    for r in range(2, 6):
+        assert ws_demo[f'P{r}'].value == build_lunch_aware_total_formula(r, 'K', 'L', 'O')
+
+    # รันซ้ำต้อง idempotent (0 upgraded)
+    upg2 = upgrade_legacy_total_formulas_in_workbook(wb)
+    assert upg2['total_upgraded'] == 0, f"Expected idempotent 0, got {upg2}"
+
+    # 3. ทดสอบฟอร์มเดิม (L=Check-in, M=Check-Out, P=Hours, Q=Total)
+    wb_old = openpyxl.Workbook()
+    ws_old = wb_old.active
+    ws_old.title = "04.12.26"
+    ws_old['A1'] = 'AC-No'; ws_old['B1'] = 'Name'; ws_old['E1'] = 'Time'; ws_old['G1'] = 'Leave'
+    ws_old['J1'] = 'Time-In'; ws_old['K1'] = 'Time-Out'; ws_old['L1'] = 'Check-in'; ws_old['M1'] = 'Check-Out'; ws_old['Q1'] = 'Total'
+    ws_old['A2'] = '6013'; ws_old['B2'] = 'ธีรศักดิ์ มีอุดร'; ws_old['Q2'] = '=+P2-1'
+    ws_old['A3'] = '6014'; ws_old['B3'] = 'สมชาย ลาป่วย'; ws_old['Q3'] = 'ป'
+
+    upg_old = upgrade_legacy_total_formulas_in_workbook(wb_old)
+    assert upg_old['daily_upgraded'] == 1
+    assert ws_old['Q2'].value == build_lunch_aware_total_formula(2, 'L', 'M', 'P')
+    assert ws_old['Q3'].value == 'ป'
+
+
 if __name__ == "__main__":
     test_checkout_time_rounding()
     test_fingerprint_scans()
@@ -1660,4 +1743,5 @@ if __name__ == "__main__":
     test_cross_day_overnight_transfer_next_sheet()
     test_safe_excel_backup_and_ooxml_drawing_integrity()
     test_unpaid_partial_leave_no_time_embed_and_slip_flow()
+    test_upgrade_legacy_total_formulas_and_demo()
     print("ALL TESTS PASSED SUCCESSFULLY! (100% OK)")

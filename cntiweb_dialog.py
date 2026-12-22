@@ -260,15 +260,15 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             border_width=1,
             border_color=self.color_border,
             corner_radius=8,
-            height=34,
-            width=120,
+            height=40,
+            width=130,
             command=self._toggle_maximize
         )
         self.btn_maximize.pack(side="left", padx=(0, 8))
 
         badge_v = ctk.CTkLabel(
             badge_box,
-            text="v1.4.7 CLOUD",
+            text="v1.5.3 CLOUD",
             font=self.font_body_bold,
             fg_color=("#E0F2FE", "#075985"),
             text_color=self.color_primary,
@@ -422,8 +422,8 @@ class CNTIWEBSyncDialog(ctk.CTkToplevel):
             c2_head,
             text="🔄 ดึงรายชื่อหน่วยงานล่าสุดจากเว็บ",
             font=self.font_sm,
-            height=34,
-            width=225,
+            height=40,
+            width=240,
             fg_color=("#E0F2FE", "#075985"),
             hover_color=("#BAE6FD", "#0369A1"),
             text_color=self.color_primary,

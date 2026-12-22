@@ -2,9 +2,38 @@
 from PyInstaller.utils.hooks import collect_all
 import glob, os
 
-datas = [('clock.ico', '.'), ('cnt_logo.png', '.'), ('cnt_logo_white.png', '.'), ('assets/*', 'assets'), ('assets/fonts/*', 'assets/fonts')]
+datas = [
+    ('clock.ico', '.'),
+    ('cnt_logo.png', '.'),
+    ('cnt_logo_white.png', '.'),
+    ('assets/splash_game_art_640.jpg', 'assets'),
+    ('assets/splash_game_art.jpg', 'assets'),
+    ('assets/fonts/DB Airy Std*.ttf', 'assets/fonts'),
+    ('assets/fonts/Prompt-*.ttf', 'assets/fonts'),
+    ('assets/fonts/IBMPlexSansThai-Regular.ttf', 'assets/fonts'),
+]
 binaries = []
-hiddenimports = ['windnd', 'requests', 'urllib3', 'cntiweb_sync', 'cntiweb_dialog', 'xlrd', 'fluent_ui', 'auto_updater']
+hiddenimports = [
+    'windnd',
+    'requests',
+    'urllib3',
+    'time_rules',
+    'excel_engine',
+    'leave_processor',
+    'cntiweb_sync',
+    'cntiweb_dialog',
+    'xlrd',
+    'fluent_ui',
+    'auto_updater',
+]
+excludes = [
+    'scipy', 'numba', 'llvmlite', 'torch', 'torchvision', 'torchaudio',
+    'matplotlib', 'sklearn', 'scikit-learn', 'sympy', 'cv2',
+    'IPython', 'jupyter', 'notebook', 'ipykernel', 'ipywidgets', 'nbformat',
+    'pytest', 'pyarrow', 'sqlalchemy', 'pydantic', 'pydantic_core',
+    'Pythonwin', 'pywin', 'win32ui', 'PyQt5', 'PyQt6', 'PySide2', 'PySide6',
+    'botocore', 'boto3', 'grpc', 'grpcio',
+]
 tmp_ret = collect_all('customtkinter')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
@@ -23,7 +52,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=excludes,
     noarchive=False,
     optimize=0,
 )

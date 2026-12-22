@@ -5,6 +5,9 @@ __pycache__/
 *.exe
 *.exe.new
 *.zip
-.agents/
+.agents/*
+!.agents/skills/
+!.agents/skills/cnt-leave-automation/
+!.agents/skills/cnt-leave-automation/**
 *.exe.old
 *.old
